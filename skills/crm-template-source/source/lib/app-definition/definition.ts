@@ -124,6 +124,7 @@ export const appDefinition: AppDefinition = {
           deal_stages: { type: "array", items: { $ref: "#/components/schemas/CrmStage" } },
           currency: { type: "string" },
           amount_label: { type: "string" },
+          time_zone: { type: "string", description: "IANA zone used for weekly counts and follow-up draft times." },
           installed_at: { type: ["string", "null"], format: "date-time" },
         },
       },
@@ -172,6 +173,7 @@ export const appDefinition: AppDefinition = {
                     labels: { type: "object", additionalProperties: { type: "string" } },
                     deal_stages: { type: "array", items: { $ref: "#/components/schemas/CrmStage" } },
                     currency: { type: "string", description: "Three-letter currency code." },
+                    time_zone: { type: "string", description: "IANA zone, such as America/Los_Angeles." },
                     installed: { type: "boolean", description: "true once the person confirmed the CRM type during install." },
                   },
                 },
@@ -189,7 +191,7 @@ export const appDefinition: AppDefinition = {
           tags: ["CRM"],
           summary: "Write customer data into the CRM",
           description:
-            "The single write door for Automations, forms and Agents. Send any of company, person, account, deal, activity and task in one call. Companies match by domain (given, from website, or from the person's work email), else by exact name; people match by email. Existing records only get their empty fields filled; a different non-empty value becomes an open Review item instead of overwriting. An activity with the same source + source_ref is recorded once: a repeat returns duplicate=true and changes nothing, so retries and backfills are safe. A deal matched by name keeps stage, amount and next step moving with the source.",
+            "The single write door for Automations, forms and Agents. Send any of company, person, account, deal, activity and task in one call. Companies match by domain (given, from website, or from the person's work email), else by exact name; people match by email. Existing records only get their empty fields filled; a different non-empty value becomes an open Review item instead of overwriting. An activity with the same source + source_ref is recorded once: a repeat returns duplicate=true and changes nothing, so retries and backfills are safe. A deal matched by name only fills its blanks directly: stage, amount, close date, next step and owner changes take the deal_changes path (a learned rule, else Review).",
           "x-side-effects": "Creates or updates companies, people, accounts, deals, activities and follow-ups; may open review items; writes audit rows.",
           "x-idempotency": "Activities are idempotent on source + source_ref. Companies and people are matched before creation.",
           requestBody: {
@@ -207,6 +209,34 @@ export const appDefinition: AppDefinition = {
                     deal: intakeObject("Deal fields; name is required. stage is a deal_stages id from GET /api/settings."),
                     activity: intakeObject("Activity fields; subject is required. kind: meeting, call, email, message, note, form or other. occurred_at is an ISO timestamp."),
                     task: intakeObject("Follow-up fields; title is required. due_date is YYYY-MM-DD; owner is a workspace member id."),
+                    channel: { type: "string", enum: ["email", "call", "booking", "form", "other"], description: "Where this came from; names the kind of deal change, such as \"Stage from email\". Default other." },
+                    deal_changes: {
+                      type: "object",
+                      description:
+                        "Deal changes proposed from what the customer said, usually from the deal reader. Applied only when a learned rule covers that kind of change (three approvals in a row); otherwise one grouped Review item with the quote. Money, ownership and Lost always go to Review. Without deal_id the deal is the one in this call, else the person's or company's only open deal.",
+                      properties: {
+                        deal_id: { type: "string" },
+                        channel: { type: "string", enum: ["email", "call", "booking", "form", "other"] },
+                        quote: { type: "string", description: "The customer's sentence that caused the changes." },
+                        source_url: { type: "string", description: "Link to the email or recap." },
+                        changes: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: {
+                              field: { type: "string", enum: ["stage", "close_date", "amount", "next_step", "next_step_date", "owner", "contact"] },
+                              to: { type: ["string", "number", "null"], description: "New value; stage is a deal_stages id, dates YYYY-MM-DD." },
+                              name: { type: "string", description: "contact only" },
+                              email: { type: "string", description: "contact only" },
+                              title: { type: "string", description: "contact only" },
+                              quote: { type: "string", description: "Sentence for this change when it differs from the set's quote." },
+                            },
+                            required: ["field"],
+                          },
+                        },
+                      },
+                      required: ["changes"],
+                    },
                   },
                   required: ["source"],
                 },
@@ -228,6 +258,7 @@ export const appDefinition: AppDefinition = {
                       activity: { $ref: "#/components/schemas/CrmIntakeOutcome" },
                       task: { $ref: "#/components/schemas/CrmIntakeOutcome" },
                       review_items: { type: "array", items: { type: "string" } },
+                      deal_changes: { type: ["object", "null"], additionalProperties: true, description: "{ deal_id, applied[], review_group, review_items[], skipped[] }" },
                     },
                   },
                 },
@@ -307,6 +338,79 @@ export const appDefinition: AppDefinition = {
           description:
             "Read only. connected: every sync_sources record (one connected account or service, its owner, status, last sync, items, last error). written: per source and object, how many records landed in total and in the last 7 days and when the newest arrived, counted from the records themselves. crm_type tells which kinds of source this CRM should cover.",
           responses: { "200": { description: "{ crm_type, connected, written }.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } } },
+        },
+      },
+      "/api/drive": {
+        get: {
+          tags: ["CRM"],
+          summary: "Self-driving dashboard",
+          description:
+            "One read for the front page: takeover by week (agent decisions written straight in vs Review items sent to a person, Monday to Sunday in the CRM's time zone, from the audit log), learned rules, open deals with their last move and follow-up clock, Your turn (grouped deal updates, other Review items, drafted nudges, keep-chasing asks), Done by itself, the next 24 hours of clocks and the data sources.",
+          responses: { "200": { description: "Dashboard data.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } } },
+        },
+      },
+      "/api/deal-reader/context": {
+        get: {
+          tags: ["CRM"],
+          summary: "Open deals for an email address",
+          description: "For the deal reader: the person, up to five open deals of that person or their company (current stage, amount, dates, next step, owner) and the pipeline stages. No deals means skip the model call.",
+          parameters: [{ name: "email", in: "query", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "{ person, deals, stages, time_zone }.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } } },
+        },
+      },
+      "/api/review-items/groups/{group}/resolve": {
+        post: {
+          tags: ["CRM"],
+          summary: "Decide a group of deal changes",
+          description: "apply writes every open item of the change group (or only item_ids) into the deal with the quote in the audit log; the rest are closed as kept. dismiss keeps everything as is. Three approvals in a row of one kind of change make a rule.",
+          "x-side-effects": "Updates the deal, may create a contact, closes the review items, writes audit rows.",
+          parameters: [{ name: "group", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", properties: { decision: { type: "string", enum: ["apply", "dismiss"] }, item_ids: { type: "array", items: { type: "string" } } }, required: ["decision"] } } },
+          },
+          responses: {
+            "200": { description: "{ change_group, items: [{ id, status }] }.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } },
+            "409": error("Already decided."),
+          },
+        },
+      },
+      "/api/audit/{audit_id}/undo": {
+        post: {
+          tags: ["CRM"],
+          summary: "Undo one deal change",
+          description: "Reverts a deal change from the audit log (a rule's or a person's approval) and marks it undone, which also drops the rule for that kind of change. A value changed again since is left alone (409).",
+          "x-side-effects": "Updates the deal or removes a contact it added; writes audit rows.",
+          parameters: [{ name: "audit_id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "{ id, undone, deal_id }.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } },
+            "409": error("Already undone, or changed again since."),
+          },
+        },
+      },
+      "/api/followups/refresh": {
+        post: {
+          tags: ["CRM"],
+          summary: "One tick of the follow-up clock",
+          description:
+            "Settles every live clock (a reply, booking or teammate email stops it; the owner's email after a draft counts as the nudge sent), starts clocks for open deals that need one, and returns the clocks due now with the deal, person, email thread and recent activity. action ask means two nudges went unanswered. dry_run true computes the same answer and writes nothing.",
+          "x-side-effects": "Creates and updates follow-up clocks unless dry_run.",
+          requestBody: { required: false, content: { "application/json": { schema: { type: "object", properties: { dry_run: { type: "boolean" } } } } } },
+          responses: { "200": { description: "{ dry_run, checked_deals, changes, due }.", content: { "application/json": { schema: { type: "object", additionalProperties: true } } } } },
+        },
+      },
+      "/api/followups/{followup_id}/{action}": {
+        post: {
+          tags: ["CRM"],
+          summary: "Snooze, stop, keep chasing or mark lost",
+          description: "A person's buttons on a clock. snooze { days } moves it out by business days; stop turns it off until something new happens on the deal; keep restarts after two nudges; lose moves the deal to the Lost stage.",
+          "x-side-effects": "Updates the clock; lose also updates the deal.",
+          parameters: [
+            { name: "followup_id", in: "path", required: true, schema: { type: "string" } },
+            { name: "action", in: "path", required: true, schema: { type: "string", enum: ["snooze", "stop", "keep", "lose"] } },
+          ],
+          requestBody: { required: false, content: { "application/json": { schema: { type: "object", properties: { days: { type: "integer" } } } } } },
+          responses: { "200": { description: "The clock.", content: { "application/json": { schema: { $ref: "#/components/schemas/AppRecordResponse" } } } }, "409": error("The clock already stopped.") },
         },
       },
       "/api/review-items/{review_id}/resolve": {

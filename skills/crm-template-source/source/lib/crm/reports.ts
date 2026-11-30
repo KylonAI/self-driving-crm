@@ -13,6 +13,7 @@ import {
   syncSources,
   tasks,
 } from "@/lib/crm/entities";
+import { clockForDeal } from "@/lib/crm/followups";
 import { readSettings } from "@/lib/crm/settings";
 import { getRow, listRecords, toResponse } from "@/lib/crm/server";
 
@@ -29,6 +30,7 @@ export async function counts() {
       (SELECT count(*) FROM crm_tasks WHERE status = 'open') AS tasks_open,
       (SELECT count(*) FROM crm_lists) AS lists,
       (SELECT count(*) FROM crm_review_items WHERE status = 'open') AS review_open,
+      (SELECT count(*) FROM crm_followups WHERE status IN ('drafted', 'asked')) AS followups_waiting,
       (SELECT count(*) FROM crm_sync_sources WHERE status = 'error' OR (status = 'syncing' AND (last_synced_at IS NULL OR last_synced_at < now() - interval '1 day'))) AS sources_attention`);
   return Object.fromEntries(Object.entries(row ?? {}).map(([key, value]) => [key, num(value)]));
 }
@@ -169,18 +171,40 @@ export async function recordContext(entityId: string, id: string) {
     related[link.key] = { total: result.total, records: result.rows.map((item) => toResponse(link.spec, item)) };
   }
   const audit = await queryRows<DbRow>(
-    "SELECT action, actor, changes, at FROM crm_audit WHERE entity = ? AND record_id = ? ORDER BY at DESC LIMIT 20",
+    `SELECT id::text AS id, action, actor, changes, at, quote, rule, source, source_url, undone_at,
+            coalesce(actor_kind, CASE WHEN left(actor, 5) = 'user_' THEN 'person' ELSE 'agent' END) AS actor_kind
+       FROM crm_audit WHERE entity = ? AND record_id = ? ORDER BY at DESC LIMIT ${entityId === "deals" ? 60 : 20}`,
     [entityId, id],
   );
+  const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : value == null ? null : String(value));
+  // Deals carry their live follow-up clock, for the "next follow-up" line on the deal page.
+  const clock = entityId === "deals" ? await clockForDeal(id) : null;
   return {
     record: toResponse(spec, row),
     related,
     audit: audit.map((item) => ({
+      id: String(item.id),
       action: String(item.action),
       actor: (item.actor as string | null) ?? null,
+      actor_kind: String(item.actor_kind),
       changes: item.changes ?? null,
-      at: item.at instanceof Date ? item.at.toISOString() : String(item.at),
+      at: iso(item.at) ?? "",
+      quote: (item.quote as string | null) ?? null,
+      rule: (item.rule as string | null) ?? null,
+      source: (item.source as string | null) ?? null,
+      source_url: (item.source_url as string | null) ?? null,
+      undone_at: iso(item.undone_at),
     })),
+    clock: clock
+      ? {
+          id: String(clock.id),
+          status: String(clock.status),
+          reason: String(clock.reason),
+          title: String(clock.title),
+          detail: (clock.detail as string | null) ?? null,
+          due_at: iso(clock.due_at) ?? "",
+        }
+      : null,
   };
 }
 

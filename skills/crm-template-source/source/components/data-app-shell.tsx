@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Gauge,
   BarChart3,
   Cable,
   Briefcase,
@@ -45,8 +46,9 @@ const NAV: NavGroup[] = [
   {
     label: "Work",
     items: [
+      { key: "drive", label: () => "Self-driving", href: "/drive", icon: Gauge },
       { key: "home", label: () => "Home", href: "/home", icon: Home },
-      { key: "follow-ups", label: () => "Follow-ups", href: "/follow-ups", icon: Send, badge: (c) => c.tasks_due || undefined },
+      { key: "follow-ups", label: () => "Follow-ups", href: "/follow-ups", icon: Send, badge: (c) => (c.followups_waiting || 0) + (c.tasks_due || 0) || undefined },
     ],
   },
   {
@@ -86,7 +88,7 @@ const NAV: NavGroup[] = [
 ];
 
 function activeKey(pathname: string): string {
-  if (pathname === "/") return "home";
+  if (pathname === "/") return "drive";
   for (const group of NAV)
     for (const item of group.items) if (pathname === item.href || pathname.startsWith(`${item.href}/`)) return item.key;
   return "";
