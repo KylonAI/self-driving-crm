@@ -22,7 +22,11 @@ It is packaged as Skills, so an agent can set it up for a team by asking questio
 
 ![CRM home with made-up demo data](docs/screenshots/01-home.png)
 
-<!-- New screenshots of the Self-driving page, board receipts and "Why it moved" are added after the fresh-install run below. -->
+The Self-driving page (made-up data, written only through the intake):
+
+![Self-driving page with made-up demo data](docs/screenshots/09-self-driving.png)
+
+More: [board receipts and a suggested move](docs/screenshots/10-deals-receipts.png), [one Review item per message](docs/screenshots/11-review-grouped.png), [why a deal moved, with Undo](docs/screenshots/12-why-it-moved.png).
 
 ## The problem
 

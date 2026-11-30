@@ -207,7 +207,7 @@ function Road({ data, stages, currency }: { data: DriveData; stages: Stage[]; cu
         <h2 className="text-[13px] font-semibold text-ky-ink">The road</h2>
         <span className="text-[12px] text-ky-ink-3">green moved itself · dashed waits for you</span>
       </header>
-      <div className="grid gap-2 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(96px, 1fr))` }}>
+      <div className="grid gap-2 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(124px, 1fr))` }}>
         {columns.map((stage) => {
           const deals = data.deals.filter((deal) => deal.stage === stage.id);
           const suggested = data.deals.filter((deal) => ghosts.get(deal.id) === stage.id);
@@ -231,7 +231,7 @@ function Road({ data, stages, currency }: { data: DriveData; stages: Stage[]; cu
                       ghosts.has(deal.id) && "opacity-45",
                     )}
                   >
-                    <span className="line-clamp-2 text-[12.5px] leading-4 font-semibold break-words text-ky-ink">{deal.company ?? deal.name}</span>
+                    <span className="line-clamp-2 text-[12.5px] leading-4 font-semibold text-ky-ink [overflow-wrap:anywhere] hyphens-auto">{deal.company ?? deal.name}</span>
                     <span className="truncate text-[11.5px] text-ky-ink-2 tabular-nums">
                       {formatMoney(deal.amount, currency, true)} {deal.close_date ? `· ${formatDate(deal.close_date)}` : ""}
                     </span>
@@ -254,7 +254,7 @@ function Road({ data, stages, currency }: { data: DriveData; stages: Stage[]; cu
                   onClick={() => open("deal", deal.id)}
                   className="flex min-w-0 flex-col gap-1 rounded-[10px] border-[1.5px] border-dashed border-[color-mix(in_oklab,var(--ky-color-accent-default),transparent_35%)] bg-ky-card/70 p-2 text-left"
                 >
-                  <span className="line-clamp-2 text-[12.5px] leading-4 font-semibold break-words text-ky-ink">{deal.company ?? deal.name}</span>
+                  <span className="line-clamp-2 text-[12.5px] leading-4 font-semibold text-ky-ink [overflow-wrap:anywhere] hyphens-auto">{deal.company ?? deal.name}</span>
                   <span className="text-[11px] leading-[14px] text-olive-ink">Suggested move · waits for you</span>
                 </button>
               ))}
