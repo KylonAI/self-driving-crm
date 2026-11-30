@@ -14,7 +14,7 @@ Each clock remembers what started it (`anchor`), so one email or one promise nev
 
 ## What stops it
 
-- The customer **replies** (an inbound email or message after ours).
+- The customer **replies** (an inbound email or message after ours; for a promise or idle clock, also one that reached the CRM after the clock started). Replies from a personal address (gmail.com and the like) count when that person is in the CRM.
 - A **call is booked** or held (a meeting activity after the clock started).
 - A **teammate emails** them from another mailbox.
 - The deal is won or lost.
@@ -26,8 +26,8 @@ The intake settles the clock as soon as the reply or booking lands, not only on 
 
 `POST /api/followups/refresh` settles every clock, starts missing ones and returns the clocks due now, with the deal, the person, our last email, its thread and the recent activity. For each one the Automation:
 
-1. **Checks every connected mailbox** (`MAILBOXES`) for a reply or a teammate's email the sync has not logged yet. If it finds one, it stops the clock instead of drafting. A mailbox it cannot read skips that clock this run; it never counts as silence.
-2. **Checks the record thread** for this nudge's key (`[nudge <clock id> #n]`), so a re-run never drafts twice. It also marks the clock drafted, with the key, before handing off.
+1. **Checks every connected mailbox** (`MAILBOXES`) for a reply, the owner's own email or a teammate's email that the sync has not logged yet, after the clock's baseline (our last email, or for a promise or idle clock the moment it is about). Drafts and chats do not count. If it finds one, it stops the clock instead of drafting. A mailbox it cannot read skips that clock this run; it never counts as silence.
+2. **Checks the record thread**, root message included, for this nudge's key (`[nudge <clock id> #n]`), so a re-run never drafts twice. The clock is marked drafted only after the note and the handoff below are posted.
 3. **Writes the nudge** with one tool-free model call: two to four sentences about what we last sent or promised, one easy question, the team's style rules.
 4. **Hands off a Draft Card** in the customer's record thread: a one-shot turn creates the draft from the **owner's own mailbox**, replying in the **existing email thread**. Saved code cannot present a Draft Card itself, the same handoff as the meeting recap follow-up.
 

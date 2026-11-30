@@ -274,9 +274,9 @@ try {
         const fromMe = from.email === MAILBOX;
         const candidates = fromMe ? [...(m.toRecipients ?? []), ...(m.ccRecipients ?? [])].map(one) : [from];
         const outside = candidates.filter((a) => a.email.includes('@') && !isTeam(a.email) && !skipped(a.email));
-        // Received mail from a personal mailbox is skipped unless it is a reply in a thread we started; the intake still matches by email.
+        // Received mail from a personal address (gmail.com and the like) is skipped unless that person is already in the CRM.
         for (const other of outside) {
-          if (!fromMe && FREE_MAIL.has(domainOf(other.email))) continue;
+          if (!fromMe && FREE_MAIL.has(domainOf(other.email)) && !(await findPerson(other.email))) continue;
           // Same email in Inbox of one person and Sent Items of another stays one activity per mailbox and party.
           const sourceRef = `outlook:${m.internetMessageId ?? m.id}:${other.email}`;
           const subject = String(m.subject || '(no subject)').slice(0, 300);

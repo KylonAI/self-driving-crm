@@ -48,6 +48,8 @@ export interface DriveSummary {
   takeover: {
     weeks: Array<{ week: string; agent: number; person: number }>;
     last_week: { week: string; agent: number; person: number } | null;
+    /** Monday of the current, partial week. */
+    current_week: string;
   };
   rules: { covered: Array<{ kind: string; learned_from: Array<{ by: string | null; at: string }> }>; learning: Array<{ kind: string; approved: number }> };
   stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number };
@@ -158,7 +160,12 @@ export async function driveSummary(): Promise<DriveSummary> {
     if (row.kind === "deal_update" && group) {
       const existing = groups.get(group);
       if (existing) {
+        // Rows arrive newest first: the earlier row's evidence fills gaps, and every distinct reason is kept.
         existing.changes.unshift(change);
+        existing.quote ??= str(row.quote);
+        existing.source_url ??= str(row.source_url);
+        const reason = str(row.reason);
+        if (reason && !(existing.reason ?? "").includes(reason)) existing.reason = existing.reason ? `${reason} ${existing.reason}` : reason;
         continue;
       }
       const item: DriveQueueItem = {
@@ -215,7 +222,7 @@ export async function driveSummary(): Promise<DriveSummary> {
   return {
     org_name: str(settings.org_name),
     time_zone: zone,
-    takeover: { weeks: weekList, last_week: lastFull },
+    takeover: { weeks: weekList, last_week: lastFull, current_week: String(thisWeek[0]?.week ?? "") },
     rules: {
       covered: rules.filter((rule) => rule.covered).map((rule) => ({ kind: rule.kind, learned_from: rule.learned_from })),
       learning: rules.filter((rule) => !rule.covered).map((rule) => ({ kind: rule.kind, approved: rule.approved })),

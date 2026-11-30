@@ -24,6 +24,18 @@ export const MAX_NUDGES = 2;
 const LIVE = ["scheduled", "drafted", "asked"];
 const agent: AuditMeta = { actorKind: "agent", source: "Follow-up clock" };
 
+/** When a clock's conversation baseline is: our last email, else the time its anchor names (idle), else when it started. */
+function baselineOf(clock: DbRow): number {
+  if (clock.last_out_at) return time(clock.last_out_at);
+  const anchored = String(clock.anchor ?? "").match(/^(?:idle|quiet):(.+)$/)?.[1];
+  return (anchored && Date.parse(anchored)) || time(clock.created_at);
+}
+
+/** "Nov 30" in the team's zone, for titles people read. */
+function shortDate(at: number, zone: string) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" }).format(new Date(at));
+}
+
 const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : value == null ? null : String(value));
 const time = (value: unknown) => (value == null ? 0 : value instanceof Date ? value.getTime() : Date.parse(String(value)));
 
@@ -43,6 +55,8 @@ export interface FollowupDue {
   title: string;
   detail: string | null;
   due_at: string;
+  /** Mail with this person after this instant counts as a reply or a teammate's email: our last email, else the clock's baseline. */
+  since: string;
   nudge_count: number;
   owner: string | null;
   deal: { id: string; name: string; stage: string | null; company: string | null };
@@ -100,13 +114,17 @@ async function settleDeal(deal: DealRow, acts: DbRow[], zone: string, dryRun: bo
   const clock = await liveClock(deal.id);
   if (!clock) return [];
   const id = String(clock.id);
-  const started = time(clock.last_out_at) || time(clock.created_at);
+  const started = baselineOf(clock);
   const owner = (clock.owner as string | null) ?? deal.owner;
   const stop = async (reason: string): Promise<ClockChange[]> => {
     await setClock(id, { status: "stopped", stop_reason: reason }, dryRun);
     return [{ followup_id: id, deal_id: deal.id, change: "stopped", reason }];
   };
-  const reply = acts.find((row) => isEmail(row) && row.direction === "in" && time(row.occurred_at) > started);
+  // A reply written after our last email; for promise and idle clocks (no email of ours behind them) also a reply
+  // that arrived in the CRM after the clock started, even if it was written minutes before.
+  const reply = acts.find(
+    (row) => isEmail(row) && row.direction === "in" && (time(row.occurred_at) > started || (!clock.last_out_at && time(row.created_at) > time(clock.created_at))),
+  );
   if (reply) return stop(`replied: ${String(reply.subject).slice(0, 80)}`);
   const booked = acts.find((row) => isMeeting(row) && time(row.created_at) > time(clock.created_at));
   if (booked) return stop(`booked a call: ${String(booked.subject).slice(0, 80)}`);
@@ -126,7 +144,7 @@ async function settleDeal(deal: DealRow, acts: DbRow[], zone: string, dryRun: bo
       ...(clock.person_id ? { person_id: clock.person_id } : {}),
       ...(owner ? { owner } : {}),
       reason: "quiet",
-      detail: `Nudge ${nudges} went out ${String(out.occurred_at instanceof Date ? out.occurred_at.toISOString() : out.occurred_at).slice(0, 10)}.`,
+      detail: `Nudge ${nudges} went out ${shortDate(time(out.occurred_at), zone)}.`,
       due_at: due.toISOString(),
       status: "scheduled",
       nudge_count: nudges,
@@ -170,7 +188,7 @@ async function planDeal(deal: DealRow, acts: DbRow[], zone: string, dryRun: bool
     candidates.push({
       title: `Quiet after "${String(lastOut.subject).slice(0, 80)}"`,
       reason: "quiet",
-      detail: `No reply since our email on ${iso(lastOut.occurred_at)?.slice(0, 10)}.`,
+      detail: `No reply since our email on ${shortDate(time(lastOut.occurred_at), zone)}.`,
       due_at: businessDaysAfter(new Date(time(lastOut.occurred_at)), QUIET_BUSINESS_DAYS, zone).toISOString(),
       last_out_at: iso(lastOut.occurred_at),
       ...(lastIn ? { last_in_at: iso(lastIn.occurred_at) } : {}),
@@ -204,7 +222,7 @@ async function planDeal(deal: DealRow, acts: DbRow[], zone: string, dryRun: bool
     const due = businessDaysAfter(new Date(lastAny), IDLE_BUSINESS_DAYS, zone);
     const stageNote = deal.stage ? ` in ${label(deal.stage)}` : "";
     candidates.push({
-      title: `Idle${stageNote} since ${new Date(lastAny).toISOString().slice(0, 10)}`,
+      title: `Idle${stageNote} since ${shortDate(lastAny, zone)}`,
       reason: "idle",
       detail: `Nothing has happened on this deal for ${IDLE_BUSINESS_DAYS} business days.`,
       due_at: due.toISOString(),
@@ -289,6 +307,7 @@ async function dueClocks(now: number, context: Map<string, { deal: DealRow; acts
       title: String(row.title ?? ""),
       detail: (row.detail as string | null) ?? null,
       due_at: iso(row.due_at) ?? "",
+      since: new Date(row.id && String(row.id).startsWith("(new)") ? (lastOut ? time(lastOut.occurred_at) : now) : baselineOf(row)).toISOString(),
       nudge_count: nudges,
       owner: (row.owner as string | null) ?? deal.owner,
       deal: { id: deal.id, name: deal.name, stage: deal.stage, company: company[0] ? String(company[0].name) : null },

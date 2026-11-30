@@ -29,7 +29,7 @@ export async function counts() {
       (SELECT count(*) FROM crm_tasks WHERE status = 'open' AND due_date <= current_date) AS tasks_due,
       (SELECT count(*) FROM crm_tasks WHERE status = 'open') AS tasks_open,
       (SELECT count(*) FROM crm_lists) AS lists,
-      (SELECT count(*) FROM crm_review_items WHERE status = 'open') AS review_open,
+      (SELECT count(DISTINCT coalesce(change_group, id)) FROM crm_review_items WHERE status = 'open') AS review_open,
       (SELECT count(*) FROM crm_followups WHERE status IN ('drafted', 'asked')) AS followups_waiting,
       (SELECT count(*) FROM crm_sync_sources WHERE status = 'error' OR (status = 'syncing' AND (last_synced_at IS NULL OR last_synced_at < now() - interval '1 day'))) AS sources_attention`);
   return Object.fromEntries(Object.entries(row ?? {}).map(([key, value]) => [key, num(value)]));
@@ -171,7 +171,7 @@ export async function recordContext(entityId: string, id: string) {
     related[link.key] = { total: result.total, records: result.rows.map((item) => toResponse(link.spec, item)) };
   }
   const audit = await queryRows<DbRow>(
-    `SELECT id::text AS id, action, actor, changes, at, quote, rule, source, source_url, undone_at,
+    `SELECT id::text AS id, action, actor, changes, at, quote, rule, source, source_url, change_group, undone_at,
             coalesce(actor_kind, CASE WHEN left(actor, 5) = 'user_' THEN 'person' ELSE 'agent' END) AS actor_kind
        FROM crm_audit WHERE entity = ? AND record_id = ? ORDER BY at DESC LIMIT ${entityId === "deals" ? 60 : 20}`,
     [entityId, id],
@@ -193,6 +193,7 @@ export async function recordContext(entityId: string, id: string) {
       rule: (item.rule as string | null) ?? null,
       source: (item.source as string | null) ?? null,
       source_url: (item.source_url as string | null) ?? null,
+      change_group: (item.change_group as string | null) ?? null,
       undone_at: iso(item.undone_at),
     })),
     clock: clock

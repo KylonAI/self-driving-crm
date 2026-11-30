@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 export interface DriveData {
   org_name: string | null;
   time_zone: string;
-  takeover: { weeks: Array<{ week: string; agent: number; person: number }>; last_week: { week: string; agent: number; person: number } | null };
+  takeover: { weeks: Array<{ week: string; agent: number; person: number }>; last_week: { week: string; agent: number; person: number } | null; current_week: string };
   rules: { covered: Array<{ kind: string; learned_from: Array<{ by: string | null; at: string }> }>; learning: Array<{ kind: string; approved: number }> };
   stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number };
   deals: Array<{
@@ -140,10 +140,11 @@ function Takeover({ data }: { data: DriveData }) {
                   <span className="bg-clay-tint" style={{ height: `${(week.person / max) * 100}%` }} />
                 </div>
                 <span className="text-[10.5px] text-ky-ink-3 tabular-nums">{sum ? `${Math.round((week.person / sum) * 100)}%` : "–"}</span>
+                <span className="text-[10px] leading-none text-ky-ink-3">{week.week === data.takeover.current_week ? "so far" : formatDate(week.week)}</span>
               </div>
             );
           })}
-          <span className="pb-4 text-[11px] text-ky-ink-3">share you took over</span>
+          <span className="pb-7 text-[11px] text-ky-ink-3">share you took over, by week</span>
         </div>
       ) : null}
     </div>
@@ -207,7 +208,7 @@ function Road({ data, stages, currency }: { data: DriveData; stages: Stage[]; cu
         <h2 className="text-[13px] font-semibold text-ky-ink">The road</h2>
         <span className="text-[12px] text-ky-ink-3">green moved itself · dashed waits for you</span>
       </header>
-      <div className="grid gap-2 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(124px, 1fr))` }}>
+      <div className="grid gap-2 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(112px, 1fr))` }}>
         {columns.map((stage) => {
           const deals = data.deals.filter((deal) => deal.stage === stage.id);
           const suggested = data.deals.filter((deal) => ghosts.get(deal.id) === stage.id);
@@ -353,7 +354,7 @@ function DoneByItself({ data }: { data: DriveData }) {
               </span>
               {entry.quote ? <span className="truncate text-[12px] text-ky-ink-2 italic">“{entry.quote}”</span> : null}
               {entry.rule && entry.kind === "moved" ? <span className="truncate text-[11.5px] text-olive-ink">Rule: {entry.rule}</span> : null}
-              <span className="flex items-center gap-1.5 text-[11.5px] text-ky-ink-3">
+              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-ky-ink-3">
                 {entry.source ? `${entry.source} · ` : ""}
                 {relativeTime(entry.at)}
                 {entry.deal_id ? <RecordChip type="deal" id={entry.deal_id} name="deal" /> : null}
@@ -427,11 +428,11 @@ export function DriveBoard() {
       </header>
       <Hero data={data} currency={currency} />
       <Rules data={data} />
-      <div className="grid min-w-0 grid-cols-1 gap-6 px-6 py-4 min-[1100px]:grid-cols-[1.75fr_1fr_0.85fr]">
-        <div className="flex min-w-0 flex-col gap-4">
-          <Road data={data} stages={stages} currency={currency} />
-          <NextDay data={data} />
-        </div>
+      <div className="px-6 pt-4">
+        <Road data={data} stages={stages} currency={currency} />
+      </div>
+      <div className="grid min-w-0 grid-cols-1 gap-6 px-6 py-4 min-[1100px]:grid-cols-[1fr_1.15fr_1fr]">
+        <NextDay data={data} />
         <YourTurn data={data} />
         <DoneByItself data={data} />
       </div>

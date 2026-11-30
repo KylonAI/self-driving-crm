@@ -45,6 +45,14 @@ export function alwaysAsks(field: DealChangeField, to: unknown, lostStages: stri
   return null;
 }
 
+/**
+ * The rule a change counts toward, or null when it always asks. Money, ownership and Lost never count toward
+ * any rule, so keeping a wrong "Lost" as is cannot drop "Stage from email", and approving it cannot teach it.
+ */
+export function ruleKindFor(field: DealChangeField, to: unknown, channel: Channel, lostStages: string[]): string | null {
+  return alwaysAsks(field, to, lostStages) ? null : changeKind(field, channel);
+}
+
 /** Approvals in a row that turn a kind of change into a rule. */
 export const RULE_STREAK = 3;
 

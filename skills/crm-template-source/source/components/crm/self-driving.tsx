@@ -66,16 +66,17 @@ export function Quote({ quote }: { quote: string | null }) {
 
 export function Evidence({ source, sourceUrl, at, reason, dealId }: { source: string | null; sourceUrl: string | null; at: string | null; reason: string | null; dealId?: string | null }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ky-ink-3">
-      {source ? <span>{source}</span> : null}
-      {at ? <span>· {relativeTime(at)}</span> : null}
-      {sourceUrl ? (
-        <a href={sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline">
-          open source <ExternalLink className="size-3" />
-        </a>
-      ) : null}
-      {reason ? <span>· {reason}</span> : null}
-      {dealId ? <RecordChip type="deal" id={dealId} name="Open deal" /> : null}
+    <div className="flex flex-col gap-1 text-[11.5px] text-ky-ink-3">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {[source, at ? relativeTime(at) : null].filter(Boolean).join(" · ")}
+        {sourceUrl ? (
+          <a href={sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline">
+            open source <ExternalLink className="size-3" />
+          </a>
+        ) : null}
+        {dealId ? <RecordChip type="deal" id={dealId} name="Open deal" /> : null}
+      </div>
+      {reason ? <span>{reason}</span> : null}
     </div>
   );
 }

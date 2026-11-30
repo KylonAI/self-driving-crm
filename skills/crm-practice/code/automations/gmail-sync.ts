@@ -271,10 +271,11 @@ try {
       if (Number.isFinite(at)) newest = Math.max(newest, at);
       const from = addresses(m.sender)[0];
       const fromMe = from?.email === MAILBOX;
-      const other = (fromMe ? addresses(m.to) : [from]).filter(Boolean).find(outside);
+      const other = (fromMe ? [...addresses(m.to), ...addresses(m.cc)] : [from]).filter(Boolean).find(outside);
       if (!other) continue; // internal or skipped
-      // A private thread on a personal mailbox provider is skipped unless it is our own email; intake still matches by email.
-      if (FREE_MAIL.has(domainOf(other.email)) && !fromMe) continue;
+      // Mail from a personal address (gmail.com and the like) is skipped unless that person is already in the CRM:
+      // a customer who writes from their own Gmail still gets their replies logged and read.
+      if (!fromMe && FREE_MAIL.has(domainOf(other.email)) && !(await findPerson(other.email))) continue;
       const id = String(m.messageId ?? m.id);
       const sourceRef = `gmail:${id}`;
       const sentAt = new Date((Number.isFinite(at) ? at : Date.now() / 1000) * 1000).toISOString();

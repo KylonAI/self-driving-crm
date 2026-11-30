@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alwaysAsks, businessDaysAfter, changeKind, ruleStreak, weekStart, zonedTime } from "./self-driving-core";
+import { alwaysAsks, businessDaysAfter, changeKind, ruleKindFor, ruleStreak, weekStart, zonedTime } from "./self-driving-core";
 
 test("kind of change names the field and the channel", () => {
   assert.equal(changeKind("stage", "email"), "Stage from email");
@@ -33,4 +33,11 @@ test("quiet five business days skips the weekend and lands at 09:00 local", () =
 test("weeks start on Monday in the team's zone", () => {
   assert.equal(weekStart(new Date("2026-11-30T05:00:00Z"), "America/Los_Angeles"), "2026-11-23");
   assert.equal(weekStart(new Date("2026-11-30T05:00:00Z"), "UTC"), "2026-11-30");
+});
+
+test("always-ask changes count toward no rule, so they cannot teach or break one", () => {
+  assert.equal(ruleKindFor("stage", "lost", "email", ["lost"]), null);
+  assert.equal(ruleKindFor("amount", 5000, "email", ["lost"]), null);
+  assert.equal(ruleKindFor("owner", "user_1", "call", ["lost"]), null);
+  assert.equal(ruleKindFor("stage", "proposal", "email", ["lost"]), "Stage from email");
 });

@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { FieldDisplay, FieldEditor, MemberPicker, StageTag } from "@/components/crm/fields";
 import { ClockButtons, Quote, changeLabel } from "@/components/crm/self-driving";
-import { EmptyState, InlineError, MemberChip, RecordAvatar, RecordChip, RecordTypeLabel, StateLabel, Tag } from "@/components/crm/ui";
+import { EmptyState, InlineError, MemberChip, RecordAvatar, RecordChip, RecordTypeLabel, StateLabel, Tag, useMemberName } from "@/components/crm/ui";
 import { useKylonWorkspaceContext } from "@/components/providers/kylon-workspace-provider";
 import {
   AlertDialog,
@@ -435,6 +435,22 @@ function History({ data }: { data: RecordContext }) {
 
 const DEAL_FIELDS = new Set(["stage", "close_date", "amount", "next_step", "next_step_date", "owner", "contact"]);
 
+/** Who decided a change, in words: a named teammate when the id resolves, otherwise a plain label. */
+function Decider({ entry }: { entry: RecordContext["audit"][number] }) {
+  const name = useMemberName(entry.actor);
+  if (entry.actor_kind === "rule") return <span>by the agent · rule “{entry.rule}”</span>;
+  if (entry.actor_kind !== "person") return <span>by the agent</span>;
+  const verb = entry.source === "Undo" ? "undid a change" : entry.rule || entry.change_group ? "approved" : "changed it";
+  return name ? (
+    <>
+      <MemberChip userId={entry.actor} />
+      <span>{verb}</span>
+    </>
+  ) : (
+    <span>{verb === "approved" ? "Approved by a person" : verb === "changed it" ? "Changed by a person" : "Undone by a person"}</span>
+  );
+}
+
 /** "Why it moved": every change to the deal's pipeline fields, who decided, the customer's words, and Undo. */
 function WhyItMoved({ data }: { data: RecordContext }) {
   const settings = useSettings().data;
@@ -455,7 +471,7 @@ function WhyItMoved({ data }: { data: RecordContext }) {
           .map(([field, change]) =>
             changeLabel({ field, from: change.from == null ? null : String(change.from), to: field === "contact" ? JSON.stringify({ name: change.to }) : change.to == null ? null : String(change.to) }, stages, settings?.currency),
           );
-        const undoable = !entry.undone_at && entry.action === "update" && (entry.actor_kind === "rule" || Boolean(entry.rule)) && entry.source !== "Undo";
+        const undoable = !entry.undone_at && entry.action === "update" && (entry.actor_kind === "rule" || Boolean(entry.rule) || Boolean(entry.change_group)) && entry.source !== "Undo";
         return (
           <li key={entry.id} className={cn("flex gap-3 border-b border-ky-divider py-3 last:border-b-0", entry.undone_at && "opacity-55")}>
             <span className="w-[64px] shrink-0 pt-0.5 text-[12px] text-ky-ink-3 tabular-nums">{formatDate(entry.at)}</span>
@@ -466,16 +482,7 @@ function WhyItMoved({ data }: { data: RecordContext }) {
               </span>
               <Quote quote={entry.quote} />
               <span className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-ky-ink-3">
-                {entry.actor_kind === "rule" ? (
-                  <span>by the agent · rule “{entry.rule}”</span>
-                ) : entry.actor_kind === "person" ? (
-                  <>
-                    <MemberChip userId={entry.actor} />
-                    <span>{entry.rule ? "approved" : entry.source === "Undo" ? "undid a change" : "changed it"}</span>
-                  </>
-                ) : (
-                  <span>by the agent</span>
-                )}
+                <Decider entry={entry} />
                 {entry.source && entry.action !== "create" && entry.source !== "Undo" ? <span>· {entry.source}</span> : null}
                 {entry.source_url ? (
                   <a href={entry.source_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">

@@ -5,7 +5,7 @@ import { deals, people, reviewItems } from "@/lib/crm/entities";
 import { ruleState } from "@/lib/crm/rules";
 import { type AuditMeta, CrmError, audit, createRecord, deleteRecord, getRow, newId, updateRecord } from "@/lib/crm/server";
 import { readSettings } from "@/lib/crm/settings";
-import { CHANNELS, type Channel, DEAL_CHANGE_FIELDS, type DealChangeField, alwaysAsks, changeKind, fieldLabel } from "@/lib/crm/self-driving-core";
+import { CHANNELS, type Channel, DEAL_CHANGE_FIELDS, type DealChangeField, alwaysAsks, changeKind, fieldLabel, ruleKindFor } from "@/lib/crm/self-driving-core";
 
 /**
  * Deal changes proposed from what customers say (email, call recaps, bookings). Each change is applied
@@ -101,16 +101,22 @@ function validate(field: DealChangeField, to: string | null, stageIds: string[])
   return null;
 }
 
+/** A contact already in the CRM: by email when there is one, else by name at the same company. */
+async function knownContact(contact: { name: string; email: string | null }, companyId: string | null): Promise<string | null> {
+  const rows = contact.email
+    ? await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(email) = ? LIMIT 1", [contact.email])
+    : await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(name) = lower(?) AND company_id IS NOT DISTINCT FROM ? LIMIT 1", [contact.name, companyId]);
+  return rows[0] ? String(rows[0].id) : null;
+}
+
 /** Apply one change to the deal, as a rule or as a person's approval, with its evidence in the audit log. */
 async function applyChange(dealId: string, change: ProposedChange, actor: string | null, meta: AuditMeta) {
   const deal = await getRow(deals, dealId);
   if (!deal) throw new CrmError("Deal not found", 404);
   if (change.field === "contact" && change.contact) {
-    const existing = change.contact.email
-      ? await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(email) = ?", [change.contact.email])
-      : [];
-    const personId = existing[0]
-      ? String(existing[0].id)
+    const existingId = await knownContact(change.contact, (deal.company_id as string | null) ?? null);
+    const personId = existingId
+      ? existingId
       : String(
           (
             await createRecord(
@@ -128,7 +134,7 @@ async function applyChange(dealId: string, change: ProposedChange, actor: string
           ).id,
         );
     const label = change.contact.title ? `${change.contact.name}, ${change.contact.title}` : change.contact.name;
-    await audit("deals", dealId, "update", actor, { contact: { from: null, to: label, person_id: personId, created: !existing[0] } }, meta);
+    await audit("deals", dealId, "update", actor, { contact: { from: null, to: label, person_id: personId, created: !existingId } }, meta);
     if (!deal.person_id) await executeQuery("UPDATE crm_deals SET person_id = ?, updated_at = now() WHERE id = ?", [personId, dealId]);
     return;
   }
@@ -166,11 +172,11 @@ export async function proposeDealChanges(dealId: string, set: DealChangeSet, sou
         outcome.skipped.push({ field: change.field, why: "Already the current value." });
         continue;
       }
-    } else if (change.contact?.email) {
-      const known = await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(email) = ? AND company_id IS NOT DISTINCT FROM ?", [
-        change.contact.email,
-        (deal.company_id as string | null) ?? null,
-      ]);
+    } else if (change.contact) {
+      const companyId = (deal.company_id as string | null) ?? null;
+      const known = change.contact.email
+        ? await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(email) = ? AND company_id IS NOT DISTINCT FROM ?", [change.contact.email, companyId])
+        : await queryRows<DbRow>("SELECT id FROM crm_people WHERE lower(name) = lower(?) AND company_id IS NOT DISTINCT FROM ?", [change.contact.name, companyId]);
       if (known.length) {
         outcome.skipped.push({ field: "contact", why: "Already a contact at this company." });
         continue;
@@ -187,11 +193,13 @@ export async function proposeDealChanges(dealId: string, set: DealChangeSet, sou
     }
     const kind = changeKind(change.field, set.channel);
     const asks = alwaysAsks(change.field, change.to, lost);
-    const state = asks ? null : await ruleState(kind);
-    const meta: AuditMeta = { quote, rule: kind, source, sourceUrl: set.source_url, changeGroup: group };
-    if (state?.covered) {
+    // Always-ask changes carry no rule kind, so they neither teach nor break a rule.
+    const ruleKind = ruleKindFor(change.field, change.to, set.channel, lost);
+    const state = ruleKind ? await ruleState(ruleKind) : null;
+    const meta: AuditMeta = { quote, rule: ruleKind, source, sourceUrl: set.source_url, changeGroup: group };
+    if (ruleKind && state?.covered) {
       await applyChange(dealId, change, actor, { ...meta, actorKind: "rule" });
-      outcome.applied.push({ field: change.field, to: change.to, rule: kind });
+      outcome.applied.push({ field: change.field, to: change.to, rule: ruleKind });
       continue;
     }
     const from = change.field === "contact" ? null : deal[change.field];
@@ -211,10 +219,10 @@ export async function proposeDealChanges(dealId: string, set: DealChangeSet, sou
         quote,
         source_url: set.source_url,
         change_group: group,
-        rule: kind,
+        rule: ruleKind,
       },
       actor,
-      { actorKind: "agent", quote, rule: kind, source, sourceUrl: set.source_url, changeGroup: group },
+      { actorKind: "agent", quote, rule: ruleKind, source, sourceUrl: set.source_url, changeGroup: group },
     );
     outcome.review_group = group;
     outcome.review_items.push(String(review.id));
@@ -241,28 +249,31 @@ export async function resolveGroup(group: string, decision: "apply" | "dismiss",
   const results: Array<{ id: string; status: string }> = [];
   for (const item of items) {
     const apply = decision === "apply" && (!pick || pick.includes(String(item.id)));
-    if (apply && item.entity === "deals" && item.record_id && item.field) {
-      await applyChange(String(item.record_id), proposedChange(item), actor, {
-        actorKind: "person",
-        quote: (item.quote as string | null) ?? null,
-        rule: (item.rule as string | null) ?? null,
-        source: (item.source as string | null) ?? null,
-        sourceUrl: (item.source_url as string | null) ?? null,
-        changeGroup: group,
-      });
-    }
-    const status = apply ? "accepted" : "dismissed";
-    await updateRecord(reviewItems, String(item.id), { status, resolved_at: new Date().toISOString(), ...(actor ? { resolved_by: actor } : {}) }, actor);
-    results.push({ id: String(item.id), status });
+    results.push({ id: String(item.id), status: await resolveItem(item, apply, actor) });
   }
   return { change_group: group, items: results };
 }
 
-/** Accept or dismiss one deal-update item (the single-item resolve route uses this for deal updates). */
+/** Decide one deal-update row: apply it with its evidence (or keep as is), then close that row only. */
+async function resolveItem(item: DbRow, apply: boolean, actor: string | null): Promise<string> {
+  if (apply && item.entity === "deals" && item.record_id && item.field) {
+    await applyChange(String(item.record_id), proposedChange(item), actor, {
+      actorKind: "person",
+      quote: (item.quote as string | null) ?? null,
+      rule: (item.rule as string | null) ?? null,
+      source: (item.source as string | null) ?? null,
+      sourceUrl: (item.source_url as string | null) ?? null,
+      changeGroup: (item.change_group as string | null) ?? null,
+    });
+  }
+  const status = apply ? "accepted" : "dismissed";
+  await updateRecord(reviewItems, String(item.id), { status, resolved_at: new Date().toISOString(), ...(actor ? { resolved_by: actor } : {}) }, actor);
+  return status;
+}
+
+/** Accept or dismiss one deal-update item (the single-item resolve route); the rest of its group stays open. */
 export async function resolveDealItem(item: DbRow, decision: "accept" | "dismiss", actor: string | null) {
-  const group = item.change_group ? String(item.change_group) : null;
-  if (group) return resolveGroup(group, decision === "accept" ? "apply" : "dismiss", [String(item.id)], actor);
-  throw new CrmError("This deal update has no change group", 400);
+  return { id: String(item.id), status: await resolveItem(item, decision === "accept", actor) };
 }
 
 /** Revert one deal change from the audit log. A value someone changed again since is not overwritten. */

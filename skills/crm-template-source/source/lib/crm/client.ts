@@ -178,6 +178,7 @@ export interface RecordContext {
     rule: string | null;
     source: string | null;
     source_url: string | null;
+    change_group: string | null;
     undone_at: string | null;
   }>;
   clock: { id: string; status: string; reason: string; title: string; detail: string | null; due_at: string } | null;

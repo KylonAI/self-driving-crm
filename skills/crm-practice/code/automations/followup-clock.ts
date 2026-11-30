@@ -193,32 +193,44 @@ let drafted = 0;
 let asked = 0;
 let stopped = 0;
 
-/** A reply from the customer, or an email to them from anyone on the team, after `since` and not yet in the CRM. */
-async function newerMail(email: string, since: string): Promise<{ kind: 'reply' | 'teammate'; mailbox: string } | null> {
-  const after = Math.floor(Date.parse(since) / 1000) + 60; // a minute past our own last email
+/**
+ * Mail with this person after `since` that the sync has not logged yet: their reply, the owner's own email or a
+ * teammate's. Drafts and chats are not mail that went out. A mailbox that cannot be read throws: that is not silence.
+ */
+async function newerMail(email: string, since: string, ownerMailbox: string | null): Promise<{ kind: 'reply' | 'owner' | 'teammate'; mailbox: string } | null> {
+  const after = Date.parse(since) + 60_000; // a minute past the baseline, so our own last email never counts
+  const kindOf = (sender: string, mailbox: string) => (sender === email ? 'reply' : mailbox === ownerMailbox ? 'owner' : 'teammate');
   for (const box of Object.values(MAILBOXES)) {
     try {
       if (box.provider === 'gmail') {
-        const b: any = await tool(box.connection, 'GMAIL_FETCH_EMAILS', { query: `(from:${email} OR to:${email}) after:${after}`, max_results: 10, include_payload: false, verbose: false });
+        const b: any = await tool(box.connection, 'GMAIL_FETCH_EMAILS', { query: `(from:${email} OR to:${email} OR cc:${email}) after:${Math.floor(after / 1000)} -in:chats -in:drafts`, max_results: 10, include_payload: false, verbose: false });
         for (const m of b?.data?.messages ?? []) {
-          const sender = addrs(m.sender)[0] ?? '';
-          return { kind: sender === email ? 'reply' : 'teammate', mailbox: box.mailbox };
+          const at = Number(m.internalDate ?? Date.parse(m.messageTimestamp ?? ''));
+          if (!Number.isFinite(at) || at <= after) continue;
+          return { kind: kindOf(addrs(m.sender)[0] ?? '', box.mailbox), mailbox: box.mailbox };
         }
       } else {
         const b: any = await tool(box.connection, 'OUTLOOK_SEARCH_MESSAGES', { query: email, top: 10 });
         for (const m of b?.data?.value ?? []) {
-          const at = String(m.receivedDateTime ?? m.sentDateTime ?? '');
-          if (!at || Date.parse(at) <= Date.parse(since) + 60_000) continue;
-          const sender = String(m.from?.emailAddress?.address ?? '').toLowerCase();
-          return { kind: sender === email ? 'reply' : 'teammate', mailbox: box.mailbox };
+          if (m.isDraft) continue;
+          const at = Date.parse(String(m.receivedDateTime ?? m.sentDateTime ?? ''));
+          if (!Number.isFinite(at) || at <= after) continue;
+          return { kind: kindOf(String(m.from?.emailAddress?.address ?? '').toLowerCase(), box.mailbox), mailbox: box.mailbox };
         }
       }
     } catch (e) {
-      // A mailbox that cannot be read is not proof of silence: skip this clock this run.
       throw new Error(`mailbox ${box.mailbox} unreadable: ${String(e).slice(0, 120)}`);
     }
   }
   return null;
+}
+
+/** True when this nudge's key is already in the record thread, root message included. */
+async function alreadyHandedOff(root: string | null, key: string): Promise<boolean> {
+  if (!root) return false;
+  const thread = await workspace('GET', `/rooms/${CRM_ROOM}/messages/${root}/thread?limit=200&include_parent=true`);
+  const messages = [thread?.parent, thread?.root, thread?.message, ...(thread?.replies ?? [])].filter(Boolean);
+  return messages.some((m: any) => String(m.content ?? m.text ?? '').includes(key));
 }
 
 for (const item of items) {
@@ -228,31 +240,28 @@ for (const item of items) {
     const owner = item.owner ? MAILBOXES[item.owner] : undefined;
     if (!person?.email) { failed.push(`${item.id}: no contact email on the deal`); continue; }
 
-    // 1. Never nudge someone who already answered, or whom a teammate just wrote to from another mailbox.
-    const since = item.last_out?.at ?? new Date(Date.now() - 14 * 86_400_000).toISOString();
-    const newer = await newerMail(person.email.toLowerCase(), since);
+    // 1. Never nudge someone who already answered, or whom someone on the team just wrote to. The baseline is our
+    // last email, or for promise and idle clocks the moment the clock is about (from the App), never a fixed window.
+    const newer = await newerMail(person.email.toLowerCase(), item.since, owner?.mailbox ?? null);
     if (newer) {
-      await crm('POST', '/api/followups', { id: item.id, status: 'stopped', stop_reason: newer.kind === 'reply' ? `replied (found in ${newer.mailbox})` : `a teammate emailed them (${newer.mailbox})` });
+      const why = newer.kind === 'reply' ? 'replied' : newer.kind === 'owner' ? 'the owner emailed them again' : 'a teammate emailed them';
+      await crm('POST', '/api/followups', { id: item.id, status: 'stopped', stop_reason: `${why} (found in ${newer.mailbox})` });
       stopped += 1;
       continue;
     }
 
-    // 2. The record thread: if this nudge was already handed off, do not post it again.
-    if (item.record_thread_ref) {
-      const thread = await workspace('GET', `/rooms/${CRM_ROOM}/messages/${item.record_thread_ref}/thread?limit=50`);
-      const already = (thread?.replies ?? []).some((m: any) => String(m.content ?? m.text ?? '').includes(key));
-      if (already) {
-        await crm('POST', '/api/followups', { id: item.id, status: item.action === 'ask' ? 'asked' : 'drafted', draft_ref: key });
-        continue;
-      }
+    // 2. The record thread: if this nudge was already handed off (a run that died before saving), only record it.
+    if (await alreadyHandedOff(item.record_thread_ref, key)) {
+      await crm('POST', '/api/followups', { id: item.id, status: item.action === 'ask' ? 'asked' : 'drafted', draft_ref: key, ...(item.action === 'ask' ? {} : { drafted_at: new Date().toISOString() }) });
+      continue;
     }
 
     // 3. Two nudges and still nothing: ask the owner, do not draft a third.
     if (item.action === 'ask') {
       const mention = item.owner ? [item.owner] : [];
       const text = `${item.owner ? `@${item.owner} ` : ''}${person.name} hasn't replied to two nudges on ${item.deal.name}. Keep chasing or mark it lost? Use the buttons on the deal page or Follow-ups. ${key}`;
-      const root = item.record_thread_ref ?? (await postInRecordThread('people', person.id, text, mention));
-      if (item.record_thread_ref) await workspace('POST', `/rooms/${CRM_ROOM}/agent/threads`, { target_type: 'message', target_id: root, text, mentions: mention });
+      const root = await postInRecordThread('people', person.id, text, mention); // reuses the record's thread
+      if (!root && !DRY_RUN) throw new Error('could not post in the record thread');
       await crm('POST', '/api/followups', { id: item.id, status: 'asked', draft_ref: key, ...(root ? { record_thread_ref: root } : {}) });
       asked += 1;
       continue;
@@ -271,13 +280,11 @@ for (const item of items) {
     }, 800);
     if (!email?.subject || !email?.body) { failed.push(`${item.id}: invalid model output`); continue; }
 
-    // 5. Mark it drafted first (keyed), then hand off: a re-run sees the key and never drafts twice.
-    await crm('POST', '/api/followups', { id: item.id, status: 'drafted', drafted_at: new Date().toISOString(), draft_ref: key });
+    // 5. Hand off first: the note (with the key) in the record thread, then the one-shot turn that creates the
+    // Draft Card. Only then mark the clock drafted. A run that dies in between is caught by step 2 next time.
     const note = `${item.title}. Drafting a short nudge to ${person.name} from ${owner.firstName}'s mailbox; it waits here for ${owner.firstName} to send. ${key}`;
-    const root = item.record_thread_ref ?? (await postInRecordThread('people', person.id, note, []));
-    if (item.record_thread_ref) await workspace('POST', `/rooms/${CRM_ROOM}/agent/threads`, { target_type: 'message', target_id: root, text: note });
-    if (!root && !DRY_RUN) throw new Error('could not open the record thread');
-    if (root) await crm('POST', '/api/followups', { id: item.id, record_thread_ref: root });
+    const root = await postInRecordThread('people', person.id, note, []); // reuses the record's thread
+    if (!root && !DRY_RUN) throw new Error('could not post in the record thread');
     // Saved code cannot present a Draft Card, so a one-shot turn in the same thread creates it.
     await workspace('POST', `/rooms/${CRM_ROOM}/followups`, {
       title: `Follow up: draft the nudge to ${person.name}`,
@@ -295,6 +302,7 @@ for (const item of items) {
         `Body:\n${email.body}`,
       ].join('\n'),
     });
+    await crm('POST', '/api/followups', { id: item.id, status: 'drafted', drafted_at: new Date().toISOString(), draft_ref: key, ...(root ? { record_thread_ref: root } : {}) });
     if (DRY_RUN) console.log('[dry-run] nudge', JSON.stringify({ to: person.name, reason: item.reason, subject: email.subject, body: email.body }).slice(0, 1200));
     drafted += 1;
   } catch (e) {
