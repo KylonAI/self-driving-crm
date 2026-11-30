@@ -8,6 +8,9 @@ const APP = '__CRM_APP_ID__'; // the CRM App
 const CRM_ROOM = '__CRM_ROOM_ID__'; // the Room the CRM App lives in (record threads are created there)
 const MODEL = '__MODEL__'; // a fast Claude model for sorting and short summaries; a stronger one for recaps
 const RUNTIME_CREDENTIAL_ENV = '__RUNTIME_CREDENTIAL_ENV__'; // variable name from `workflow help` (Data APIs)
+// Rehearsal switch: true reads everything (Connections, the CRM, the model) and writes nothing: no CRM writes,
+// no workspace posts, no Connection tool that changes anything, no saved state. Each skipped write is logged.
+const DRY_RUN = false;
 
 const PX = (process.env.PROXY_API_BASE || '').replace(/\/$/, '');
 const P2 = (process.env.P2_API_BASE || '').replace(/\/$/, '');
@@ -18,6 +21,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Run one tool of a Connection. Rate limits and server errors are retried; any other error fails at once. */
 async function tool(connection: string, name: string, args: Record<string, unknown>): Promise<any> {
+  if (DRY_RUN && /SEND|CREATE|DELETE|REPLY|UPDATE|PATCH|MODIFY|MOVE|TRASH|ADD_|REMOVE_/i.test(name)) {
+    console.log('[dry-run] skipped tool', name);
+    return { successful: true, data: {}, dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${PX}/proxy/tools/execute`, {
       method: 'POST',
@@ -35,6 +42,10 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   const r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
@@ -49,6 +60,10 @@ async function crm(method: string, path: string, body?: unknown, query: Record<s
 
 /** Workspace REST (messages, threads, follow-ups). POSTs are never retried, so nothing is posted twice. */
 async function workspace(method: string, path: string, body?: unknown): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] workspace', method, path.split('?')[0], JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${P2}/workspaces/${WS}${path}`, {
       method,
@@ -141,11 +156,68 @@ async function reportSource(sourceId: string, written: number, total: number, er
     data: { status: error ? 'error' : 'syncing', last_synced_at: new Date().toISOString(), items_last_run: written, items_total: total, last_error: error },
   });
 }
+/** Save this Automation's state; a dry run never moves a cursor. */
+async function saveState(value: Record<string, unknown>) {
+  if (DRY_RUN) {
+    console.log('[dry-run] state not saved', JSON.stringify(value).slice(0, 300));
+    return;
+  }
+  await state.set(value);
+}
 // ===== End of shared helpers. =====
+
+// ===== Deal reader: identical in gmail-sync, outlook-sync and meeting-recap-check (see references/deal-updates.md). =====
+const DEAL_READER_PROMPT = `__PASTE_prompts/deal-reader.md__`; // the prompt text from the line after "---"
+const DEAL_FIELDS = new Set(['stage', 'close_date', 'amount', 'next_step', 'next_step_date', 'contact']);
+const squash = (t: string) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Only what this person wrote: earlier messages quoted below a reply are cut off. */
+function ownWords(body: string): string {
+  const cut = body.split(/\n\s*(?:On [^\n]{0,200}wrote:|-{2,}\s*Original Message|_{5,})/i)[0] ?? body;
+  return cut.split('\n').filter((line) => !line.trim().startsWith('>')).join('\n').slice(0, 8000);
+}
+
+type ReaderMessage = { channel: 'email' | 'call'; from: string; sent_at: string; subject: string; source_url?: string | null };
+
+/**
+ * The deal changes one customer message states, each with the sentence that caused it, as intake deal_changes.
+ * Returns null when the person has no open deal, the message was logged before, or nothing changes. One tool-free
+ * model call; the body is read in memory and only the quoted sentences are stored. Fails closed: an unknown deal,
+ * field or stage, low confidence, or a quote not found word for word in the message is dropped.
+ */
+async function readDeal(email: string, message: ReaderMessage, loadBody: () => Promise<string>, logged?: { source: string; source_ref: string }): Promise<any | null> {
+  const context = await crm('GET', '/api/deal-reader/context', undefined, { email });
+  const deals: any[] = context?.deals ?? [];
+  if (!deals.length) return null;
+  if (logged) {
+    const seen = await crm('GET', '/api/activities', undefined, {
+      filters: JSON.stringify([{ field_id: 'source', operator: 'eq', value: logged.source }, { field_id: 'source_ref', operator: 'eq', value: logged.source_ref }]),
+      limit: '1',
+    });
+    if (seen?.records?.length) return null; // a re-run: the intake would ignore it anyway, so skip the model call
+  }
+  const body = ownWords(await loadBody());
+  if (!body.trim()) return null;
+  const out = await modelJson(DEAL_READER_PROMPT, { today: new Date().toISOString().slice(0, 10), time_zone: context.time_zone, message: { ...message, body }, deals, stages: context.stages }, 1200);
+  if (!out || !Array.isArray(out.changes)) return null;
+  const dealId = deals.some((deal) => deal.id === out.deal_id) ? out.deal_id : deals.length === 1 ? deals[0].id : null;
+  if (!dealId) return null;
+  const stageIds = new Set((context.stages ?? []).map((stage: any) => stage.id));
+  const said = squash(body);
+  const changes = out.changes
+    .filter((c: any) => DEAL_FIELDS.has(c?.field) && typeof c.quote === 'string' && c.quote.length >= 8 && said.includes(squash(c.quote)))
+    .filter((c: any) => Number(c.confidence ?? 0) >= 0.6 && (c.field !== 'stage' || stageIds.has(c.to)) && (c.field !== 'contact' || typeof c.name === 'string'))
+    .map((c: any) => (c.field === 'contact' ? { field: 'contact', name: c.name, title: c.title ?? null, email: c.email ?? null, quote: c.quote } : { field: c.field, to: c.to, quote: c.quote }));
+  if (!changes.length) return null;
+  return { deal_id: dealId, channel: message.channel, quote: changes[0].quote, ...(message.source_url ? { source_url: message.source_url } : {}), changes };
+}
+// ===== End of deal reader. =====
 
 // Meeting recap check: every 15 minutes. Matches ended customer meetings to note-taker recaps, writes notes and
 // to-dos to the CRM, posts them in the guest's record thread, and hands the follow-up email to a one-shot turn
-// that creates a Draft Card from the host's own mailbox. Nothing is ever sent from here.
+// that creates a Draft Card from the host's own mailbox. Nothing is ever sent from here. The recap also goes through the
+// deal reader: stage, close date, next step and new contacts it states become a change set on the guest's open deal,
+// applied by a learned rule or waiting in Review with the recap sentence attached (references/deal-updates.md).
 // Schedule: {"kind":"every","everyMs":900000}. Guide: references/meeting-follow-up.md. Prompt: prompts/meeting-recap.md.
 // Flow: diagrams/meeting-follow-up.md.
 
@@ -234,11 +306,21 @@ for (const act of meetings) {
     const todos = (Array.isArray(out.todos) ? out.todos : []).filter((t: any) => typeof t?.task === 'string').slice(0, 10);
     const tag = `[post-meeting ${new Date(start).toISOString().slice(0, 10)}]`;
 
-    // 5. Write through the intake: one recap activity (idempotent on the recap id) and a task per owned to-do.
-    await crm('POST', '/api/intake', {
+    // 5. Write through the intake: one recap activity (idempotent on the recap id) with the deal changes the recap
+    // states, and a task per owned to-do. The stage is never posted as text for someone to retype.
+    const recapText = [match.summary, `Action items: ${match.actionItems}`].join('\n\n');
+    const changes = await readDeal(
+      guest,
+      { channel: 'call', from: guest, sent_at: new Date(start).toISOString(), subject: String(act.data.subject), source_url: match.url ?? null },
+      async () => recapText,
+      { source: 'Meeting recap', source_ref: `${match.id}:${guest}` },
+    );
+    const written = await crm('POST', '/api/intake', {
       source: 'Meeting recap',
       source_ref: `${match.id}:${guest}`,
+      channel: 'call',
       person: { email: guest },
+      ...(changes ? { deal_changes: changes } : {}),
       activity: { kind: 'meeting', subject: `${tag} ${act.data.subject}`.slice(0, 300), occurred_at: new Date(start).toISOString(), summary: [...out.facts, match.url ? `Recap: ${match.url}` : ''].filter(Boolean).join('\n').slice(0, 2000), recorded_by: host.userId },
     });
     for (const t of todos) {
@@ -252,7 +334,8 @@ for (const act of meetings) {
       out.facts.map((f: string) => `- ${f}`).join('\n'),
       todos.length ? `To-dos:\n${todos.map((t: any) => `- ${t.task} (${t.owner_first_name ?? 'TBD'}${t.due_date ? `, ${t.due_date}` : ''})`).join('\n')}` : '',
       Array.isArray(out.unclear) && out.unclear.length ? `Please check: ${out.unclear.join('; ')}` : '',
-      out.suggested_stage ? `Suggested stage: ${out.suggested_stage}` : '',
+      written?.deal_changes?.applied?.length ? `Deal updated by rule: ${written.deal_changes.applied.map((c: any) => `${c.field} → ${c.to}`).join(', ')} (Undo on the deal page).` : '',
+      written?.deal_changes?.review_items?.length ? `${written.deal_changes.review_items.length} deal change(s) from this call wait in Review with the recap sentence.` : '',
       'Drafting the follow-up email from your mailbox next.',
     ].filter(Boolean).join('\n\n');
     const root = await postInRecordThread('people', person.record_id, notes, [host.userId]);
@@ -283,6 +366,6 @@ for (const act of meetings) {
 
 // 8. Keep state small: drop markers older than the 48-hour window plus a margin.
 const live = new Set((await listAll('/api/activities', [{ field_id: 'kind', operator: 'eq', value: 'meeting' }, { field_id: 'occurred_at', operator: 'gte', value: new Date(now - 72 * HOUR).toISOString() }])).map((a) => a.record_id));
-await state.set({ done: Object.fromEntries(Object.entries(done).filter(([k]) => live.has(k))) });
+await saveState({ done: Object.fromEntries(Object.entries(done).filter(([k]) => live.has(k))) });
 console.log(JSON.stringify({ meetings: meetings.length, recaps: recaps.length, posted, failed: failed.length }));
 if (failed.length) { console.error(failed.join('\n')); process.exit(1); }

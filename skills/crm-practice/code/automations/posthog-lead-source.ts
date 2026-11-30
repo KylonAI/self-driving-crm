@@ -8,6 +8,9 @@ const APP = '__CRM_APP_ID__'; // the CRM App
 const CRM_ROOM = '__CRM_ROOM_ID__'; // the Room the CRM App lives in (record threads are created there)
 const MODEL = '__MODEL__'; // a fast Claude model for sorting and short summaries; a stronger one for recaps
 const RUNTIME_CREDENTIAL_ENV = '__RUNTIME_CREDENTIAL_ENV__'; // variable name from `workflow help` (Data APIs)
+// Rehearsal switch: true reads everything (Connections, the CRM, the model) and writes nothing: no CRM writes,
+// no workspace posts, no Connection tool that changes anything, no saved state. Each skipped write is logged.
+const DRY_RUN = false;
 
 const PX = (process.env.PROXY_API_BASE || '').replace(/\/$/, '');
 const P2 = (process.env.P2_API_BASE || '').replace(/\/$/, '');
@@ -18,6 +21,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Run one tool of a Connection. Rate limits and server errors are retried; any other error fails at once. */
 async function tool(connection: string, name: string, args: Record<string, unknown>): Promise<any> {
+  if (DRY_RUN && /SEND|CREATE|DELETE|REPLY|UPDATE|PATCH|MODIFY|MOVE|TRASH|ADD_|REMOVE_/i.test(name)) {
+    console.log('[dry-run] skipped tool', name);
+    return { successful: true, data: {}, dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${PX}/proxy/tools/execute`, {
       method: 'POST',
@@ -35,6 +42,10 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   const r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
@@ -49,6 +60,10 @@ async function crm(method: string, path: string, body?: unknown, query: Record<s
 
 /** Workspace REST (messages, threads, follow-ups). POSTs are never retried, so nothing is posted twice. */
 async function workspace(method: string, path: string, body?: unknown): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] workspace', method, path.split('?')[0], JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${P2}/workspaces/${WS}${path}`, {
       method,
@@ -141,6 +156,14 @@ async function reportSource(sourceId: string, written: number, total: number, er
     data: { status: error ? 'error' : 'syncing', last_synced_at: new Date().toISOString(), items_last_run: written, items_total: total, last_error: error },
   });
 }
+/** Save this Automation's state; a dry run never moves a cursor. */
+async function saveState(value: Record<string, unknown>) {
+  if (DRY_RUN) {
+    console.log('[dry-run] state not saved', JSON.stringify(value).slice(0, 300));
+    return;
+  }
+  await state.set(value);
+}
 // ===== End of shared helpers. =====
 
 // ---- PostHog: one exact SQL (HogQL) query per call, through a PostHog personal API key Connection ----
@@ -229,5 +252,5 @@ for (let i = 0; i < todo.length; i += 50) {
   }
 }
 // People PostHog has never seen are tried again next run until they are 14 days old.
-await state.set({ done: [...done].slice(-20_000) });
+await saveState({ done: [...done].slice(-20_000) });
 console.log(JSON.stringify({ candidates: todo.length, written }));
