@@ -374,14 +374,42 @@ function uniqueMessage(spec: CrmEntitySpec, error: unknown): CrmError | null {
   return null;
 }
 
-async function audit(spec: CrmEntitySpec, id: string, action: string, actor: string | null, changes: unknown) {
-  await executeQuery("INSERT INTO crm_audit (entity, record_id, action, actor, changes) VALUES (?, ?, ?, ?, ?::jsonb)", [
-    spec.id,
-    id,
-    action,
-    actor,
-    JSON.stringify(changes ?? null),
-  ]);
+/**
+ * Who decided a write and on what evidence. actor_kind is "person" for a person's own edit or approval,
+ * "agent" for an Automation or Agent writing on its own, "rule" for a change a learned rule applied.
+ * The takeover number and "why it moved" read these columns.
+ */
+export interface AuditMeta {
+  actorKind?: "agent" | "person" | "rule";
+  quote?: string | null;
+  rule?: string | null;
+  source?: string | null;
+  sourceUrl?: string | null;
+  changeGroup?: string | null;
+}
+
+/** Workspace people have user_ ids; anything else writing is an Agent or an Automation. */
+export function actorKindOf(actor: string | null): "agent" | "person" {
+  return actor && actor.startsWith("user_") ? "person" : "agent";
+}
+
+export async function audit(entity: string, id: string, action: string, actor: string | null, changes: unknown, meta: AuditMeta = {}) {
+  await executeQuery(
+    "INSERT INTO crm_audit (entity, record_id, action, actor, changes, actor_kind, quote, rule, source, source_url, change_group) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)",
+    [
+      entity,
+      id,
+      action,
+      actor,
+      JSON.stringify(changes ?? null),
+      meta.actorKind ?? actorKindOf(actor),
+      meta.quote ?? null,
+      meta.rule ?? null,
+      meta.source ?? null,
+      meta.sourceUrl ?? null,
+      meta.changeGroup ?? null,
+    ],
+  );
 }
 
 function sqlParam(field: CrmFieldSpec | undefined) {
@@ -390,7 +418,7 @@ function sqlParam(field: CrmFieldSpec | undefined) {
   return "?";
 }
 
-export async function createRecord(spec: CrmEntitySpec, data: Record<string, unknown>, actor: string | null) {
+export async function createRecord(spec: CrmEntitySpec, data: Record<string, unknown>, actor: string | null, meta?: AuditMeta) {
   const values = writeValues(spec, data, "create");
   const id = newId(spec.idPrefix);
   const keys = Object.keys(values);
@@ -404,12 +432,12 @@ export async function createRecord(spec: CrmEntitySpec, data: Record<string, unk
   } catch (error) {
     throw uniqueMessage(spec, error) ?? error;
   }
-  await audit(spec, id, "create", actor, values);
+  await audit(spec.id, id, "create", actor, values, meta);
   await afterWrite(spec, id);
   return (await getRow(spec, id)) as DbRow;
 }
 
-export async function updateRecord(spec: CrmEntitySpec, id: string, data: Record<string, unknown>, actor: string | null) {
+export async function updateRecord(spec: CrmEntitySpec, id: string, data: Record<string, unknown>, actor: string | null, meta?: AuditMeta) {
   const values = writeValues(spec, data, "update");
   const keys = Object.keys(values);
   const before = await getRow(spec, id);
@@ -426,7 +454,7 @@ export async function updateRecord(spec: CrmEntitySpec, id: string, data: Record
       throw uniqueMessage(spec, error) ?? error;
     }
     const changes = Object.fromEntries(keys.map((key) => [key, { from: before[key] ?? null, to: values[key] ?? null }]));
-    await audit(spec, id, "update", actor, changes);
+    await audit(spec.id, id, "update", actor, changes, meta);
     await afterWrite(spec, id);
   }
   return (await getRow(spec, id)) as DbRow;
@@ -435,7 +463,7 @@ export async function updateRecord(spec: CrmEntitySpec, id: string, data: Record
 export async function deleteRecord(spec: CrmEntitySpec, id: string, actor: string | null) {
   const rows = await queryRows<DbRow>(`DELETE FROM ${quoteIdentifier(spec.table)} WHERE id = ? RETURNING id`, [id]);
   if (rows.length === 0) throw new CrmError(`${spec.label} not found`, 404);
-  await audit(spec, id, "delete", actor, null);
+  await audit(spec.id, id, "delete", actor, null);
 }
 
 /** Small rules that keep linked records in step. */

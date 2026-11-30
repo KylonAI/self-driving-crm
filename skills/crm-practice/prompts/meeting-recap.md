@@ -20,7 +20,6 @@ Return one JSON object and nothing else:
   "facts": ["3 to 5 short facts about the guest's situation and what they want"],
   "todos": [{"task": "...", "owner_first_name": "<team member or TBD>", "due_date": "YYYY-MM-DD or null, only if stated"}],
   "unclear": ["names, numbers or decisions the recap left unclear or may have transcribed wrong"],
-  "suggested_stage": "<one of the CRM's stage ids, or null>",
   "reply_needed": true,
   "email": {
     "subject": "short, specific to this meeting",

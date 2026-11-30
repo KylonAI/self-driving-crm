@@ -3,3 +3,7 @@ node_modules/
 .DS_Store
 *.log
 .env*
+
+# Template build output
+skills/crm-template-source/source/generated/
+*.tsbuildinfo

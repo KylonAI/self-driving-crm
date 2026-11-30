@@ -8,6 +8,9 @@ const APP = '__CRM_APP_ID__'; // the CRM App
 const CRM_ROOM = '__CRM_ROOM_ID__'; // the Room the CRM App lives in (record threads are created there)
 const MODEL = '__MODEL__'; // a fast Claude model for sorting and short summaries; a stronger one for recaps
 const RUNTIME_CREDENTIAL_ENV = '__RUNTIME_CREDENTIAL_ENV__'; // variable name from `workflow help` (Data APIs)
+// Rehearsal switch: true reads everything (Connections, the CRM, the model) and writes nothing: no CRM writes,
+// no workspace posts, no Connection tool that changes anything, no saved state. Each skipped write is logged.
+const DRY_RUN = false;
 
 const PX = (process.env.PROXY_API_BASE || '').replace(/\/$/, '');
 const P2 = (process.env.P2_API_BASE || '').replace(/\/$/, '');
@@ -18,6 +21,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Run one tool of a Connection. Rate limits and server errors are retried; any other error fails at once. */
 async function tool(connection: string, name: string, args: Record<string, unknown>): Promise<any> {
+  if (DRY_RUN && /SEND|CREATE|DELETE|REPLY|UPDATE|PATCH|MODIFY|MOVE|TRASH|ADD_|REMOVE_/i.test(name)) {
+    console.log('[dry-run] skipped tool', name);
+    return { successful: true, data: {}, dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${PX}/proxy/tools/execute`, {
       method: 'POST',
@@ -35,6 +42,11 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
+  // A call that itself asks for a dry run ({ dry_run: true }) writes nothing, so it goes through.
+  if (DRY_RUN && method !== 'GET' && (body as any)?.dry_run !== true) {
+    console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   const r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
@@ -49,6 +61,10 @@ async function crm(method: string, path: string, body?: unknown, query: Record<s
 
 /** Workspace REST (messages, threads, follow-ups). POSTs are never retried, so nothing is posted twice. */
 async function workspace(method: string, path: string, body?: unknown): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] workspace', method, path.split('?')[0], JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${P2}/workspaces/${WS}${path}`, {
       method,
@@ -141,6 +157,14 @@ async function reportSource(sourceId: string, written: number, total: number, er
     data: { status: error ? 'error' : 'syncing', last_synced_at: new Date().toISOString(), items_last_run: written, items_total: total, last_error: error },
   });
 }
+/** Save this Automation's state; a dry run never moves a cursor. */
+async function saveState(value: Record<string, unknown>) {
+  if (DRY_RUN) {
+    console.log('[dry-run] state not saved', JSON.stringify(value).slice(0, 300));
+    return;
+  }
+  await state.set(value);
+}
 // ===== End of shared helpers. =====
 
 // ---- PostHog: one exact SQL (HogQL) query per call, through a PostHog personal API key Connection ----
@@ -214,7 +238,7 @@ if (!inflight) {
   const signups = all
     .map((r: any) => ({ id: String(r.id), email: String(r.email ?? '').toLowerCase(), name: r.name ? String(r.name) : '', at: String(r.at) }))
     .filter((r) => r.email.includes('@') && !isTeam(r.email) && !handled.has(r.id) && !seen.has(r.email) && seen.add(r.email));
-  if (!signups.length) { await state.set({ ...saved, cursor: now.toISOString() }); console.log('no new sign-ups'); process.exit(0); }
+  if (!signups.length) { await saveState({ ...saved, cursor: now.toISOString() }); console.log('no new sign-ups'); process.exit(0); }
 
   // 3. Milestones per person in one query.
   const list = signups.map((s) => sqlString(s.email)).join(', ');
@@ -244,7 +268,7 @@ if (!inflight) {
     entries.push({ ...s, domain, background, company, source: sourceOf.get(s.email) ?? 'unknown', tags: tags.get(s.email) ?? [] });
   }
   inflight = { key: windowKey, entries, message_id: null };
-  await state.set({ ...saved, inflight });
+  await saveState({ ...saved, inflight });
 }
 
 // 5. Post once. Adopt a post that already starts with this window's key (a crash after posting).
@@ -263,7 +287,7 @@ if (!inflight.message_id) {
     if (cur) chunks.push(cur);
     const top: any = await workspace('POST', `/rooms/${DIGEST_ROOM}/messages/ui`, { fallback_text: chunks[0], blocks: [{ type: 'markdown', content: chunks[0] }] });
     inflight.message_id = top?.message?.id ?? 'posted';
-    await state.set({ ...saved, inflight }); // saved right away: a crash from here on never re-posts
+    await saveState({ ...saved, inflight }); // saved right away: a crash from here on never re-posts
     for (const c of chunks.slice(1)) await workspace('POST', `/rooms/${DIGEST_ROOM}/messages/ui`, { fallback_text: c, blocks: [{ type: 'markdown', content: c }], parent_id: inflight.message_id });
   }
 }
@@ -281,5 +305,5 @@ for (const e of inflight.entries) {
 }
 
 // 7. Close the window.
-await state.set({ cursor: now.toISOString(), handled: [...handled].slice(-20_000), inflight: null });
+await saveState({ cursor: now.toISOString(), handled: [...handled].slice(-20_000), inflight: null });
 console.log(JSON.stringify({ posted: inflight.entries.length }));

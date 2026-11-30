@@ -8,6 +8,9 @@ const APP = '__CRM_APP_ID__'; // the CRM App
 const CRM_ROOM = '__CRM_ROOM_ID__'; // the Room the CRM App lives in (record threads are created there)
 const MODEL = '__MODEL__'; // a fast Claude model for sorting and short summaries; a stronger one for recaps
 const RUNTIME_CREDENTIAL_ENV = '__RUNTIME_CREDENTIAL_ENV__'; // variable name from `workflow help` (Data APIs)
+// Rehearsal switch: true reads everything (Connections, the CRM, the model) and writes nothing: no CRM writes,
+// no workspace posts, no Connection tool that changes anything, no saved state. Each skipped write is logged.
+const DRY_RUN = false;
 
 const PX = (process.env.PROXY_API_BASE || '').replace(/\/$/, '');
 const P2 = (process.env.P2_API_BASE || '').replace(/\/$/, '');
@@ -18,6 +21,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Run one tool of a Connection. Rate limits and server errors are retried; any other error fails at once. */
 async function tool(connection: string, name: string, args: Record<string, unknown>): Promise<any> {
+  if (DRY_RUN && /SEND|CREATE|DELETE|REPLY|UPDATE|PATCH|MODIFY|MOVE|TRASH|ADD_|REMOVE_/i.test(name)) {
+    console.log('[dry-run] skipped tool', name);
+    return { successful: true, data: {}, dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${PX}/proxy/tools/execute`, {
       method: 'POST',
@@ -35,6 +42,11 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
+  // A call that itself asks for a dry run ({ dry_run: true }) writes nothing, so it goes through.
+  if (DRY_RUN && method !== 'GET' && (body as any)?.dry_run !== true) {
+    console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   const r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
@@ -49,6 +61,10 @@ async function crm(method: string, path: string, body?: unknown, query: Record<s
 
 /** Workspace REST (messages, threads, follow-ups). POSTs are never retried, so nothing is posted twice. */
 async function workspace(method: string, path: string, body?: unknown): Promise<any> {
+  if (DRY_RUN && method !== 'GET') {
+    console.log('[dry-run] workspace', method, path.split('?')[0], JSON.stringify(body ?? null).slice(0, 1500));
+    return { dry_run: true };
+  }
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${P2}/workspaces/${WS}${path}`, {
       method,
@@ -141,10 +157,67 @@ async function reportSource(sourceId: string, written: number, total: number, er
     data: { status: error ? 'error' : 'syncing', last_synced_at: new Date().toISOString(), items_last_run: written, items_total: total, last_error: error },
   });
 }
+/** Save this Automation's state; a dry run never moves a cursor. */
+async function saveState(value: Record<string, unknown>) {
+  if (DRY_RUN) {
+    console.log('[dry-run] state not saved', JSON.stringify(value).slice(0, 300));
+    return;
+  }
+  await state.set(value);
+}
 // ===== End of shared helpers. =====
 
+// ===== Deal reader: identical in gmail-sync, outlook-sync and meeting-recap-check (see references/deal-updates.md). =====
+const DEAL_READER_PROMPT = `__PASTE_prompts/deal-reader.md__`; // the prompt text from the line after "---"
+const DEAL_FIELDS = new Set(['stage', 'close_date', 'amount', 'next_step', 'next_step_date', 'contact']);
+const squash = (t: string) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Only what this person wrote: earlier messages quoted below a reply are cut off. */
+function ownWords(body: string): string {
+  const cut = body.split(/\n\s*(?:On [^\n]{0,200}wrote:|-{2,}\s*Original Message|_{5,})/i)[0] ?? body;
+  return cut.split('\n').filter((line) => !line.trim().startsWith('>')).join('\n').slice(0, 8000);
+}
+
+type ReaderMessage = { channel: 'email' | 'call'; from: string; sent_at: string; subject: string; source_url?: string | null };
+
+/**
+ * The deal changes one customer message states, each with the sentence that caused it, as intake deal_changes.
+ * Returns null when the person has no open deal, the message was logged before, or nothing changes. One tool-free
+ * model call; the body is read in memory and only the quoted sentences are stored. Fails closed: an unknown deal,
+ * field or stage, low confidence, or a quote not found word for word in the message is dropped.
+ */
+async function readDeal(email: string, message: ReaderMessage, loadBody: () => Promise<string>, logged?: { source: string; source_ref: string }): Promise<any | null> {
+  const context = await crm('GET', '/api/deal-reader/context', undefined, { email });
+  const deals: any[] = context?.deals ?? [];
+  if (!deals.length) return null;
+  if (logged) {
+    const seen = await crm('GET', '/api/activities', undefined, {
+      filters: JSON.stringify([{ field_id: 'source', operator: 'eq', value: logged.source }, { field_id: 'source_ref', operator: 'eq', value: logged.source_ref }]),
+      limit: '1',
+    });
+    if (seen?.records?.length) return null; // a re-run: the intake would ignore it anyway, so skip the model call
+  }
+  const body = ownWords(await loadBody());
+  if (!body.trim()) return null;
+  const out = await modelJson(DEAL_READER_PROMPT, { today: new Date().toISOString().slice(0, 10), time_zone: context.time_zone, message: { ...message, body }, deals, stages: context.stages }, 1200);
+  if (!out || !Array.isArray(out.changes)) return null;
+  const dealId = deals.some((deal) => deal.id === out.deal_id) ? out.deal_id : deals.length === 1 ? deals[0].id : null;
+  if (!dealId) return null;
+  const stageIds = new Set((context.stages ?? []).map((stage: any) => stage.id));
+  const said = squash(body);
+  const changes = out.changes
+    .filter((c: any) => DEAL_FIELDS.has(c?.field) && typeof c.quote === 'string' && c.quote.length >= 8 && said.includes(squash(c.quote)))
+    .filter((c: any) => Number(c.confidence ?? 0) >= 0.6 && (c.field !== 'stage' || stageIds.has(c.to)) && (c.field !== 'contact' || typeof c.name === 'string'))
+    .map((c: any) => (c.field === 'contact' ? { field: 'contact', name: c.name, title: c.title ?? null, email: c.email ?? null, quote: c.quote } : { field: c.field, to: c.to, quote: c.quote }));
+  if (!changes.length) return null;
+  return { deal_id: dealId, channel: message.channel, quote: changes[0].quote, ...(message.source_url ? { source_url: message.source_url } : {}), changes };
+}
+// ===== End of deal reader. =====
+
 // Outlook sync: one Automation per person, saved in that person's own turn so it runs under their access.
-// Schedule: {"kind":"every","everyMs":900000} (15 minutes). Guide: references/sync-outlook.md.
+// Schedule: {"kind":"every","everyMs":900000} (15 minutes). Guide: references/sync-outlook.md. Deal changes: references/deal-updates.md.
+// Each email is logged with its direction and Outlook conversation; a customer's email with an open deal also goes
+// through the deal reader, and its changes ride in the same intake call.
 // Confirm the tool first: `connection tool search --toolkit outlook --query "list messages"` -> OUTLOOK_LIST_MESSAGES.
 // On the rehearsal, log one message's keys and adjust the field mapping below before saving.
 
@@ -155,12 +228,22 @@ const MAILBOX = '__MAILBOX__'; // the owner's address, lowercase
 const SKIP = new Set<string>(__SKIP__); // addresses or domains the person never wants recorded
 const SOURCE = `Outlook · ${MAILBOX}`;
 const BACKFILL_DAYS = 30;
+const READ_DEALS = true; // false turns the deal reader off; email is still logged
 const FOLDERS = [
   { folder: 'inbox', field: 'receivedDateTime' },
   { folder: 'sentitems', field: 'sentDateTime' }, // without Sent Items every outbound touch is missed
 ];
 
 const skipped = (email: string) => SKIP.has(email) || SKIP.has(domainOf(email)) || MACHINE_LOCAL.test(email.split('@')[0] ?? '');
+/** The full text of one message, read only for the deal reader and never stored. */
+async function messageBody(id: string): Promise<string> {
+  const b: any = await tool(CONNECTION, 'OUTLOOK_GET_MESSAGE', { message_id: id, select: ['body'] });
+  const html = String(b?.data?.body?.content ?? b?.data?.response_data?.body?.content ?? '');
+  return html.replace(/<(br|\/p|\/div)[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+}
+let read = 0;
+let proposed = 0;
+
 const one = (r: any) => ({ email: String(r?.emailAddress?.address ?? '').toLowerCase(), name: String(r?.emailAddress?.name ?? '').trim() });
 
 const saved: any = await state.get({ view: 'latest' });
@@ -181,7 +264,7 @@ try {
             top: 100,
             filter: `${field} ge ${since}`,
             orderby: [`${field} desc`],
-            select: ['id', 'internetMessageId', 'conversationId', 'subject', 'from', 'toRecipients', 'ccRecipients', 'receivedDateTime', 'sentDateTime', 'bodyPreview'],
+            select: ['id', 'internetMessageId', 'conversationId', 'subject', 'from', 'toRecipients', 'ccRecipients', 'receivedDateTime', 'sentDateTime', 'bodyPreview', 'webLink'],
           });
       const messages: any[] = b?.data?.value ?? b?.data?.messages ?? [];
       for (const m of messages) {
@@ -191,24 +274,37 @@ try {
         const fromMe = from.email === MAILBOX;
         const candidates = fromMe ? [...(m.toRecipients ?? []), ...(m.ccRecipients ?? [])].map(one) : [from];
         const outside = candidates.filter((a) => a.email.includes('@') && !isTeam(a.email) && !skipped(a.email));
-        // Received mail from a personal mailbox is skipped unless it is a reply in a thread we started; the intake still matches by email.
+        // Received mail from a personal address (gmail.com and the like) is skipped unless that person is already in the CRM.
         for (const other of outside) {
-          if (!fromMe && FREE_MAIL.has(domainOf(other.email))) continue;
+          if (!fromMe && FREE_MAIL.has(domainOf(other.email)) && !(await findPerson(other.email))) continue;
+          // Same email in Inbox of one person and Sent Items of another stays one activity per mailbox and party.
+          const sourceRef = `outlook:${m.internetMessageId ?? m.id}:${other.email}`;
+          const subject = String(m.subject || '(no subject)').slice(0, 300);
           try {
-            await crm('POST', '/api/intake', {
+            // Only what the customer wrote can move their deal; our own emails are logged, not read for changes.
+            const changes =
+              READ_DEALS && !fromMe
+                ? await readDeal(other.email, { channel: 'email', from: other.email, sent_at: at, subject, source_url: m.webLink ?? null }, () => messageBody(String(m.id)), { source: SOURCE, source_ref: sourceRef })
+                : null;
+            if (changes) read += 1;
+            const out = await crm('POST', '/api/intake', {
               source: SOURCE,
-              // Same email in Inbox of one person and Sent Items of another stays one activity per mailbox and party.
-              source_ref: `outlook:${m.internetMessageId ?? m.id}:${other.email}`,
+              source_ref: sourceRef,
+              channel: 'email',
               person: { email: other.email, ...(other.name ? { name: other.name } : {}) },
               ...(workDomain(other.email) ? { company: { domain: workDomain(other.email) } } : {}),
               activity: {
                 kind: 'email',
-                subject: String(m.subject || '(no subject)').slice(0, 300),
+                direction: fromMe ? 'out' : 'in',
+                ...(m.conversationId ? { thread_ref: String(m.conversationId) } : {}),
+                subject,
                 occurred_at: at || new Date().toISOString(),
                 summary: String(m.bodyPreview ?? '').slice(0, 280),
                 recorded_by: OWNER,
               },
+              ...(changes ? { deal_changes: changes } : {}),
             });
+            proposed += (out?.deal_changes?.applied?.length ?? 0) + (out?.deal_changes?.review_items?.length ?? 0);
             written += 1;
           } catch (e) {
             missed += 1;
@@ -226,10 +322,10 @@ try {
 
 const prior = Number(saved?.state?.total ?? 0);
 // The cursor only moves after a run that finished, so a failed run is repeated and the intake ignores what already landed.
-if (!fatal) await state.set({ since: newest, total: prior + written });
+if (!fatal) await saveState({ since: newest, total: prior + written });
 await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? `${missed} emails could not be written; they are retried next run` : null));
 if (fatal) {
   console.error('outlook sync failed', fatal);
   process.exit(1);
 }
-console.log(JSON.stringify({ written, missed }));
+console.log(JSON.stringify({ written, read_for_deals: read, deal_changes: proposed, missed, dry_run: DRY_RUN }));

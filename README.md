@@ -2,7 +2,14 @@
 
 A CRM that learns how you work. Then runs itself.
 
-Open-source skills and workflows that keep a CRM current on their own and get better every week:
+Two things it does that a normal CRM leaves to you:
+
+- **Deals move from what customers say.** When a customer writes "Can you send the proposal over? Our CFO Sam will want to see it, and realistically we're looking at the 10th", the deal gets three proposed changes (stage to Proposal, close date the 10th, Sam added as a contact), each with that sentence attached. A kind of change the team has approved three times in a row is applied by itself, with Undo; anything else waits as one item in Review with **Apply all 3**. Money, ownership and Lost always ask. [How it works](skills/crm-practice/references/deal-updates.md).
+- **No customer goes quiet unnoticed.** Every open deal has a follow-up clock: quiet five business days after your last email, a promise from a call falling due, a deal idle in its stage. When one is due, a short nudge is drafted from the owner's mailbox in the customer's thread, replying in the same email thread. A reply, a booking or a teammate's email stops it; after two nudges it asks "keep chasing or mark lost?". A person always taps Send. [How it works](skills/crm-practice/references/follow-up-clock.md).
+
+The front page shows it driving: what it did by itself (with Undo), what needs you, what it plans in the next 24 hours, and the takeover number, "You took over N of M decisions last week".
+
+Underneath, open-source skills and workflows keep the CRM current on their own and get better every week:
 
 - **Observe.** Email, meetings, bookings, form leads and sign-ups land on the right customer through one intake.
 - **Act.** An agent fills blanks, moves meetings, drafts follow-ups for a person to send, and sends real disagreements to Review.
@@ -14,6 +21,12 @@ The first use case is a CRM. Bring your current CRM's data: HubSpot can be moved
 It is packaged as Skills, so an agent can set it up for a team by asking questions, showing a design and building only after the team says yes. This repo is written for agencies and consultants who build AI systems for their clients, and for teams setting it up for themselves.
 
 ![CRM home with made-up demo data](docs/screenshots/01-home.png)
+
+The Self-driving page (made-up data, written only through the intake):
+
+![Self-driving page with made-up demo data](docs/screenshots/09-self-driving.png)
+
+More: [board receipts and a suggested move](docs/screenshots/10-deals-receipts.png), [one Review item per message](docs/screenshots/11-review-grouped.png), [why a deal moved, with Undo](docs/screenshots/12-why-it-moved.png).
 
 ## The problem
 
@@ -78,7 +91,9 @@ We would rather tell you now than have you find out on a client call.
 | --- | --- |
 | `install-crm` with `crm-template-source` | A partner team has used it to set up their own CRM. |
 | `install-email` | Preview. Gmail and Microsoft 365 connect directly. Hosted IMAP mail (forwarding to an agent mailbox) and support tools without a connector (webhook) have not been tested; the skill proves each with one test message first. |
-| `crm-practice` Automation templates | Type-checked, but none has run on a fresh CRM yet. Every template makes the agent do a dry run on real data, writing nothing, before it is saved. |
+| `crm-practice` Automation templates | All pass a strict type check. Every template has a `DRY_RUN` switch that reads real data and writes nothing; the agent rehearses with it before saving. |
+| Deal reader and follow-up clock | Built and checked on a fresh test App from this branch, with all data written through `/api/intake`: grouped Review, Apply all, a rule learned after three approvals, Undo dropping it, Lost and money always asking, clocks starting, stopping on a reply and counting a sent nudge. The Gmail sync, recap check and clock were dry-run on real data, writing nothing. Not yet run live at a client. |
+| Self-driving page and takeover number | Same fresh test App. The takeover number needs a full week of data before it shows. |
 | Learning (`how-it-learns.md`) | How we run our own CRM. The rule from repeated Review decisions and the Monday card are documented here; we are running them on a fresh install next and will update this row. |
 
 ## Contributing

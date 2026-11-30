@@ -396,3 +396,10 @@
     background: var(--ky-color-surface-chrome);
   }
 }
+
+/* Self-driving dashboard motion */
+@keyframes drive-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ky-color-accent-default), transparent 40%); } 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ky-color-accent-default), transparent 100%); } }
+.drive-pulse { animation: drive-pulse 1.8s ease-in-out infinite; }
+@keyframes drive-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.drive-enter { animation: drive-enter 500ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .drive-pulse, .drive-enter { animation: none; } }

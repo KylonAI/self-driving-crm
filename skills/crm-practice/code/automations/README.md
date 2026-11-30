@@ -4,17 +4,20 @@ Saved-code templates for every Automation in this practice. Each file is self-co
 
 Every template writes customer data only through the CRM's `POST /api/intake` (see `references/intake.md`). Activities are idempotent on `source` + `source_ref`, so re-runs and backfills are safe.
 
+The shared block has a `DRY_RUN` switch. Set it to `true` for the rehearsal: the template reads everything (Connections, the CRM, the model) and logs each CRM write, workspace post, changing tool call and state save instead of making it. The Gmail, Outlook and recap templates also carry the deal reader section (identical in all three); fill `__PASTE_prompts/deal-reader.md__` with that prompt.
+
 ## Files
 
 | File | What it does | Trigger | Guide |
 |---|---|---|---|
-| `gmail-sync.ts` | One person's Gmail into the CRM | every 15 min, per person | `references/sync-gmail.md` |
-| `outlook-sync.ts` | One person's Outlook (Inbox and Sent Items) | every 15 min, per person | `references/sync-outlook.md` |
+| `gmail-sync.ts` | One person's Gmail into the CRM, with direction, thread and the deal reader | every 15 min, per person | `references/sync-gmail.md`, `references/deal-updates.md` |
+| `outlook-sync.ts` | One person's Outlook (Inbox and Sent Items), with direction, thread and the deal reader | every 15 min, per person | `references/sync-outlook.md`, `references/deal-updates.md` |
 | `calendar-sync.ts` | One person's Google Calendar meetings with outside guests | every 30 min, per person | `references/sync-calendar.md` |
 | `mail-gateway-reader.ts` | Company-wide mail capture, instead of per-person sync | cron, every 30 min, runs as the capture agent | `references/mail-gateway.md` |
 | `form-intake.ts` | Website form submission: CRM write, one card, research | webhook | `references/forms-and-booking.md` |
 | `booking-sync.ts` | Scheduler bookings (Cal.com, Calendly), plus a polling safety net | webhook + every 15 min | `references/forms-and-booking.md` |
-| `meeting-recap-check.ts` | Recaps to notes, to-dos and a follow-up Draft Card turn | every 15 min | `references/meeting-follow-up.md` |
+| `meeting-recap-check.ts` | Recaps to notes, to-dos, deal changes and a follow-up Draft Card turn | every 15 min | `references/meeting-follow-up.md`, `references/deal-updates.md` |
+| `followup-clock.ts` | Drafts the nudge when a deal's follow-up clock is due (quiet, promise, idle); asks after two | every 15 min | `references/follow-up-clock.md` |
 | `signup-digest.ts` | Daily sign-up post with backgrounds, written back to the CRM | cron, once or twice a day | `references/signup-digest.md` |
 | `posthog-lead-source.ts` | First visit and last touch for each new person | hourly | `references/posthog.md` |
 | `posthog-usage.ts` | Weekly usage per account, and churn risk (quiet or one person left) pushed to the account manager in the record thread | daily | `references/posthog.md` |
@@ -45,4 +48,4 @@ Per-file placeholders are explained in a comment next to each one. Connection id
 
 ## What has and has not run
 
-`gmail-sync.ts` comes from the CRM template's install guide. The others follow Automations the Kylon team runs today, but they were rewritten for this CRM's API and with the team's own names, rules and ids removed. Every template passes a strict TypeScript check against the Automation SDK's interface. None has run against a fresh CRM yet, so the rehearsal in rule 1 matters for every one. Four have no live counterpart at Kylon: the per-person syncs `gmail-sync.ts`, `outlook-sync.ts` and `calendar-sync.ts`, and `clarity-daily.ts`.
+`gmail-sync.ts` comes from the CRM template's install guide. The others follow Automations the Kylon team runs today, but they were rewritten for this CRM's API and with the team's own names, rules and ids removed. Every template passes a strict TypeScript check against the Automation SDK's interface. `gmail-sync.ts`, `meeting-recap-check.ts` and `followup-clock.ts` were dry-run on real data against a fresh CRM, writing nothing; `outlook-sync.ts` was not (no Outlook account to test with). The rest have not run against a fresh CRM yet, so the rehearsal in rule 1 matters for every one. Five have no live counterpart at Kylon: the per-person syncs `gmail-sync.ts`, `outlook-sync.ts` and `calendar-sync.ts`, `clarity-daily.ts` and `followup-clock.ts`.

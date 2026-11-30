@@ -8,7 +8,9 @@ What it does with each call:
 - **Person** matched by email. A person without email is always new, so send email whenever there is one.
 - Existing records only get their **empty** fields filled. A different non-empty value becomes an open Review item instead of overwriting.
 - **Activity** recorded once per `source` + `source_ref`: a repeat returns `duplicate: true` and changes nothing. This is what makes re-runs and backfills safe.
-- **Deal** matched by name within its company; stage, amount and next step move with the source.
+- **Deal** matched by name within its company. A new deal is created with what you send; on an existing deal, stage, amount, close date, next step and owner never change directly: they become `deal_changes` (below).
+- **Deal changes** (`deal_changes`, usually from the deal reader) are applied only when a learned rule covers that kind of change, otherwise they wait as one grouped Review item with the customer's quote. Money, ownership and Lost always ask. Details: `deal-updates.md`.
+- **Emails** carry `direction` (`in` from the customer, `out` from the team) and `thread_ref` (the provider's thread id). The follow-up clock needs both; a reply or booking settles the deal's clock at once.
 - **Follow-up** (task) not repeated while an open one with the same title exists for the same person and company.
 
 Shape:
@@ -24,7 +26,18 @@ Shape:
     "subject": "Re: pilot scope",
     "occurred_at": "2026-11-10T16:04:00Z",
     "summary": "Asked for pricing for 20 seats.",
+    "direction": "in",
+    "thread_ref": "<provider thread id>",
     "recorded_by": "<owner user id>"
+  },
+  "channel": "email",
+  "deal_changes": {
+    "quote": "Can you send pricing for 20 seats? We'd like to decide by the 20th.",
+    "source_url": "<link to the email>",
+    "changes": [
+      { "field": "stage", "to": "proposal" },
+      { "field": "close_date", "to": "2026-11-20" }
+    ]
   },
   "task": { "title": "Send pricing for 20 seats", "due_date": "2026-11-13", "owner": "<owner user id>" }
 }

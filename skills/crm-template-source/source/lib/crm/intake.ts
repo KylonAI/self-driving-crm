@@ -2,6 +2,8 @@ import "server-only";
 
 import { queryRows, type DbRow } from "@/lib/db";
 import { type CrmEntitySpec, accounts, activities, companies, deals, people, reviewItems, tasks } from "@/lib/crm/entities";
+import { type DealChangeOutcome, findOpenDeal, legacyChangeSet, parseDealChanges, proposeDealChanges } from "@/lib/crm/deal-changes";
+import { onCustomerActivity } from "@/lib/crm/followups";
 import { CrmError, createRecord, normalizeDomain, updateRecord, writeValues } from "@/lib/crm/server";
 
 /**
@@ -9,7 +11,10 @@ import { CrmError, createRecord, normalizeDomain, updateRecord, writeValues } fr
  * company by domain and the person by email before creating anything, fills
  * only empty fields on records that already exist, sends conflicting values
  * to Review instead of overwriting, and records each activity once per
- * source + source_ref.
+ * source + source_ref. Deal fields never bypass Review: stage, amount, close
+ * date, next step and owner changes on an existing deal (deal_changes, or the
+ * old deal shape) are applied only when a learned rule covers that kind of
+ * change, otherwise they become one grouped Review item with the quote.
  */
 
 const FREE_MAIL = new Set([
@@ -45,6 +50,7 @@ export interface IntakeResult {
   activity: (IntakeOutcome & { duplicate: boolean }) | null;
   task: IntakeOutcome | null;
   review_items: string[];
+  deal_changes: DealChangeOutcome | null;
 }
 
 function objectPart(body: Input, key: string): Input | null {
@@ -70,6 +76,7 @@ async function mergeInto(
   reviews: string[],
 ): Promise<string[]> {
   const values = writeValues(spec, incoming, "update");
+  const meta = { actorKind: "agent" as const, source };
   const fill: Input = {};
   for (const [key, value] of Object.entries(values)) {
     if (value === null || value === undefined) continue;
@@ -102,11 +109,12 @@ async function mergeInto(
           source,
         },
         actor,
+        meta,
       );
       reviews.push(String(review.id));
     }
   }
-  if (Object.keys(fill).length) await updateRecord(spec, String(existing.id), fill, actor);
+  if (Object.keys(fill).length) await updateRecord(spec, String(existing.id), fill, actor, meta);
   return Object.keys(fill);
 }
 
@@ -125,11 +133,13 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
   const dealIn = objectPart(body, "deal");
   const activityIn = objectPart(body, "activity");
   const taskIn = objectPart(body, "task");
-  if (!companyIn && !personIn && !accountIn && !dealIn && !activityIn && !taskIn)
-    throw new CrmError("Send at least one of company, person, account, deal, activity or task", 400);
+  const changeSet = parseDealChanges(body.deal_changes, body.channel);
+  if (!companyIn && !personIn && !accountIn && !dealIn && !activityIn && !taskIn && !changeSet)
+    throw new CrmError("Send at least one of company, person, account, deal, deal_changes, activity or task", 400);
 
   const reviews: string[] = [];
-  const result: IntakeResult = { company: null, person: null, account: null, deal: null, activity: null, task: null, review_items: reviews };
+  const result: IntakeResult = { company: null, person: null, account: null, deal: null, activity: null, task: null, review_items: reviews, deal_changes: null };
+  const agentMeta = { actorKind: "agent" as const, source };
 
   // Activities are idempotent: the same source + source_ref returns the first write and changes nothing.
   if (activityIn && sourceRef) {
@@ -155,7 +165,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
       companyId = String(existing.id);
       result.company = { id: companyId, created: false, filled: await mergeInto(companies, existing, data, source, actor, reviews) };
     } else if (name) {
-      const row = await createRecord(companies, data, actor);
+      const row = await createRecord(companies, data, actor, agentMeta);
       companyId = String(row.id);
       result.company = { id: companyId, created: true, filled: [] };
     }
@@ -172,7 +182,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
       result.person = { id: personId, created: false, filled: await mergeInto(people, existing, data, source, actor, reviews) };
     } else {
       if (!data.name) data.name = email ? email.split("@")[0] : null;
-      const row = await createRecord(people, data, actor);
+      const row = await createRecord(people, data, actor, agentMeta);
       personId = String(row.id);
       result.person = { id: personId, created: true, filled: [] };
     }
@@ -193,7 +203,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
       accountId = String(existing.id);
       result.account = { id: accountId, created: false, filled: await mergeInto(accounts, existing, data, source, actor, reviews) };
     } else {
-      accountId = String((await createRecord(accounts, data, actor)).id);
+      accountId = String((await createRecord(accounts, data, actor, agentMeta)).id);
       result.account = { id: accountId, created: true, filled: [] };
     }
   }
@@ -214,19 +224,24 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     };
     if (existing) {
       dealId = String(existing.id);
-      // Stage and amount move forward with the source; other fields only fill blanks.
-      const { stage, amount, next_step, next_step_date, ...rest } = dealIn;
-      const moving: Input = Object.fromEntries(
-        Object.entries({ stage, amount, next_step, next_step_date }).filter(([, value]) => value !== undefined),
-      );
-      if (Object.keys(moving).length) await updateRecord(deals, dealId, moving, actor);
+      // Stage, amount, dates, next step and owner take the same path as deal_changes: a rule or Review, never straight in.
+      const { stage, amount, next_step, next_step_date, close_date, owner, ...rest } = dealIn;
+      const legacy = legacyChangeSet({ stage, amount, next_step, next_step_date, close_date, owner }, body.channel);
+      if (legacy) {
+        const outcome = await proposeDealChanges(dealId, legacy, source, actor);
+        reviews.push(...outcome.review_items);
+        result.deal_changes = outcome;
+      }
       const filled = await mergeInto(deals, existing, { ...rest, ...links, source }, source, actor, reviews);
-      result.deal = { id: dealId, created: false, filled: [...Object.keys(moving), ...filled] };
+      result.deal = { id: dealId, created: false, filled: [...(result.deal_changes?.applied.map((item) => item.field) ?? []), ...filled] };
     } else {
-      dealId = String((await createRecord(deals, { ...dealIn, ...links, source }, actor)).id);
+      dealId = String((await createRecord(deals, { ...dealIn, ...links, source }, actor, agentMeta)).id);
       result.deal = { id: dealId, created: true, filled: [] };
     }
   }
+
+  // The deal a message's proposed changes are about: named, the deal above, or the person's or company's only open deal.
+  const changeDealId = changeSet ? (changeSet.deal_id ?? dealId ?? (await findOpenDeal(personId, companyId))) : null;
 
   if (activityIn) {
     const data: Input = {
@@ -234,14 +249,35 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
       ...activityIn,
       ...(personId ? { person_id: personId } : {}),
       ...(companyId ? { company_id: companyId } : {}),
-      ...(dealId ? { deal_id: dealId } : {}),
+      ...((dealId ?? changeDealId) && !activityIn.deal_id ? { deal_id: dealId ?? changeDealId } : {}),
       ...(accountId ? { account_id: accountId } : {}),
       source,
       ...(sourceRef ? { source_ref: sourceRef } : {}),
     };
     if (!data.subject) throw new CrmError("activity.subject is required", 400);
-    const row = await createRecord(activities, data, actor);
+    const row = await createRecord(activities, data, actor, agentMeta);
     result.activity = { id: String(row.id), created: true, filled: [], duplicate: false };
+    // A reply, a booking or a teammate's email settles the follow-up clock on that deal now, not on the next tick.
+    await onCustomerActivity(String(row.id));
+  }
+
+  if (changeSet) {
+    if (changeDealId) {
+      const outcome = await proposeDealChanges(changeDealId, changeSet, source, actor);
+      reviews.push(...outcome.review_items);
+      const earlier = result.deal_changes;
+      result.deal_changes = earlier
+        ? { ...outcome, applied: [...earlier.applied, ...outcome.applied], review_items: [...earlier.review_items, ...outcome.review_items], skipped: [...earlier.skipped, ...outcome.skipped], review_group: outcome.review_group ?? earlier.review_group }
+        : outcome;
+    } else {
+      result.deal_changes = {
+        deal_id: "",
+        applied: [],
+        review_group: null,
+        review_items: [],
+        skipped: changeSet.changes.map((change) => ({ field: change.field, why: "No single open deal matches this person or company; name deal_changes.deal_id." })),
+      };
+    }
   }
 
   if (taskIn) {
@@ -266,6 +302,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
           source,
         },
         actor,
+        agentMeta,
       );
       result.task = { id: String(row.id), created: true, filled: [] };
     }

@@ -35,6 +35,7 @@ export const API_PATH: Record<EntityId, string> = {
   list_members: "/api/list-members",
   review_items: "/api/review-items",
   sync_sources: "/api/sync-sources",
+  followups: "/api/followups",
 };
 
 export const crmKeys = {
@@ -46,6 +47,7 @@ export const crmKeys = {
   context: (entity: string, id: string) => ["crm", "context", entity, id] as const,
   report: (name: string, params?: unknown) => ["crm", "report", name, params ?? null] as const,
   sources: () => ["crm", "data-sources"] as const,
+  drive: () => ["crm", "drive"] as const,
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
@@ -165,7 +167,21 @@ export function useDeleteRecord(entity: EntityId) {
 export interface RecordContext {
   record: CrmRecord;
   related: Record<string, { total: number; records: CrmRecord[] }>;
-  audit: Array<{ action: string; actor: string | null; changes: unknown; at: string }>;
+  audit: Array<{
+    id: string;
+    action: string;
+    actor: string | null;
+    actor_kind: string;
+    changes: unknown;
+    at: string;
+    quote: string | null;
+    rule: string | null;
+    source: string | null;
+    source_url: string | null;
+    change_group: string | null;
+    undone_at: string | null;
+  }>;
+  clock: { id: string; status: string; reason: string; title: string; detail: string | null; due_at: string } | null;
 }
 
 export function useRecordContext(entity: string, id: string | null) {
@@ -221,4 +237,13 @@ export function relationOf(value: unknown): { id: string; label: string } | null
 export function text(record: CrmRecord | undefined | null, key: string): string | null {
   const value = record?.data[key];
   return typeof value === "string" && value ? value : null;
+}
+
+/** Any self-driving action (resolve a change group, undo, snooze or stop a clock): POST, then refresh every CRM view. */
+export function useCrmAction() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) => api<unknown>(path, { method: "POST", body: JSON.stringify(body ?? {}) }),
+    onSettled: () => void client.invalidateQueries({ queryKey: crmKeys.all }),
+  });
 }

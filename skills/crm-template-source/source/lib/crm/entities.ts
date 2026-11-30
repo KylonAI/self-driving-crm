@@ -17,7 +17,8 @@ export type EntityId =
   | "lists"
   | "list_members"
   | "review_items"
-  | "sync_sources";
+  | "sync_sources"
+  | "followups";
 
 export interface CrmFieldSpec {
   key: string;
@@ -123,9 +124,26 @@ export const REVIEW_KIND_OPTIONS = opt(
   ["missing", "Missing information", "amber"],
   ["conflict", "Conflicting values", "red"],
   ["suggestion", "Suggested change", "blue"],
+  ["deal_update", "Deal update", "green"],
 );
 
 export const REVIEW_STATUS_OPTIONS = opt(["open", "Open", "blue"], ["accepted", "Accepted", "green"], ["dismissed", "Dismissed", "gray"]);
+
+export const DIRECTION_OPTIONS = opt(["in", "From the customer", "blue"], ["out", "From the team", "gray"]);
+
+export const FOLLOWUP_REASON_OPTIONS = opt(
+  ["quiet", "Quiet after our email", "amber"],
+  ["promise", "Promise due", "purple"],
+  ["idle", "Deal idle in stage", "orange"],
+);
+
+export const FOLLOWUP_STATUS_OPTIONS = opt(
+  ["scheduled", "Scheduled", "blue"],
+  ["drafted", "Draft ready", "green"],
+  ["asked", "Asked: keep chasing?", "amber"],
+  ["sent", "Sent", "gray"],
+  ["stopped", "Stopped", "gray"],
+);
 
 export const SYNC_STATUS_OPTIONS = opt(
   ["connecting", "Connecting", "blue"],
@@ -323,6 +341,8 @@ export const activities: CrmEntitySpec = {
     owner("recorded_by", "Recorded by"),
     { key: "source", label: "Source", type: "text", width: 160, inTable: true, description: "Who or what wrote it, such as an Automation name." },
     { key: "source_ref", label: "Source reference", type: "text", width: 180, description: "The id in the source system; with source it keeps repeated writes from duplicating." },
+    { key: "direction", label: "Direction", type: "select", options: DIRECTION_OPTIONS, width: 150, description: "For emails and messages: in = the customer wrote, out = the team wrote. The follow-up clock reads this." },
+    { key: "thread_ref", label: "Email thread", type: "text", width: 180, description: "The provider's thread id, so a follow-up draft replies in the same email thread." },
   ],
   relationships: [
     { key: "person", type: "belongs_to", entityId: "people", foreignKey: "person_id", label: "Person" },
@@ -433,6 +453,11 @@ export const reviewItems: CrmEntitySpec = {
     { key: "proposed_value", label: "Proposed value", type: "text", width: 200 },
     { key: "reason", label: "Why", type: "text", width: 300, inTable: true },
     { key: "source", label: "Source", type: "text", width: 140, inTable: true },
+    { key: "quote", label: "Quote", type: "text", width: 300, description: "The customer's sentence that caused this change." },
+    { key: "source_url", label: "Source link", type: "url", width: 200, description: "Link to the email or recap the quote came from." },
+    { key: "change_group", label: "Change group", type: "text", width: 160, description: "Items with the same group came from one message and are decided together." },
+    { key: "rule", label: "Kind of change", type: "text", width: 200, description: "Such as \"Stage from email\". Three approvals in a row of one kind become a rule that applies it without asking." },
+    { key: "from_value", label: "Current value", type: "text", width: 160, description: "What the record had when the change was proposed." },
     owner("resolved_by", "Resolved by"),
     { key: "resolved_at", label: "Resolved at", type: "date", includeTime: true, width: 160 },
   ],
@@ -471,6 +496,44 @@ export const syncSources: CrmEntitySpec = {
   relationships: [],
 };
 
+export const followups: CrmEntitySpec = {
+  id: "followups",
+  label: "Follow-up clock",
+  pluralLabel: "Follow-up clocks",
+  description:
+    "One clock per open deal: when it should be nudged and why (quiet five business days after our last email, a promise from a call recap falling due, or the deal sitting idle in its stage). The follow-up clock Automation drafts the nudge as a Draft Card a person sends; a reply, a booking or a teammate's email stops it.",
+  table: "crm_followups",
+  titleField: "title",
+  apiPath: "/api/followups",
+  recordIdParam: "followup_id",
+  idPrefix: "fu",
+  searchFields: ["title", "detail"],
+  defaultSort: { field: "due_at", direction: "asc" },
+  fields: [
+    { key: "title", label: "Follow-up", type: "text", required: true, width: 280, inTable: true },
+    rel("deal_id", "Deal", "deals"),
+    rel("person_id", "Person", "people"),
+    owner(),
+    { key: "reason", label: "Why", type: "select", options: FOLLOWUP_REASON_OPTIONS, required: true, width: 170, inTable: true },
+    { key: "detail", label: "Detail", type: "text", width: 300 },
+    { key: "due_at", label: "Due", type: "date", includeTime: true, required: true, width: 160, inTable: true },
+    { key: "status", label: "Status", type: "select", options: FOLLOWUP_STATUS_OPTIONS, width: 150, inTable: true },
+    { key: "stop_reason", label: "Stopped because", type: "text", width: 200, inTable: true },
+    { key: "nudge_count", label: "Nudges sent", type: "number", width: 110 },
+    { key: "last_out_at", label: "Our last email", type: "date", includeTime: true, width: 160 },
+    { key: "last_in_at", label: "Their last email", type: "date", includeTime: true, width: 160 },
+    { key: "drafted_at", label: "Drafted at", type: "date", includeTime: true, width: 160 },
+    { key: "email_thread_ref", label: "Email thread", type: "text", width: 180, description: "The provider thread the nudge replies in." },
+    { key: "record_thread_ref", label: "Record thread", type: "text", width: 180, description: "Root message of the customer's record thread where the Draft Card waits." },
+    { key: "draft_ref", label: "Draft", type: "text", width: 180, description: "Key of the draft handoff, so a nudge is never drafted twice." },
+    { key: "anchor", label: "Started by", type: "text", width: 200, description: "What started this clock: quiet:<our email time>, promise:<follow-up id> or idle:<last activity time>." },
+  ],
+  relationships: [
+    { key: "deal", type: "belongs_to", entityId: "deals", foreignKey: "deal_id", label: "Deal" },
+    { key: "person", type: "belongs_to", entityId: "people", foreignKey: "person_id", label: "Person" },
+  ],
+};
+
 export const CRM_ENTITIES: CrmEntitySpec[] = [
   companies,
   people,
@@ -482,6 +545,7 @@ export const CRM_ENTITIES: CrmEntitySpec[] = [
   listMembers,
   reviewItems,
   syncSources,
+  followups,
 ];
 
 export function entitySpec(id: string): CrmEntitySpec | undefined {

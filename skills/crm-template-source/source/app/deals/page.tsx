@@ -3,6 +3,7 @@
 import { Columns3, List } from "lucide-react";
 import { Suspense, useState } from "react";
 import { toast } from "sonner";
+import { boardMarks, useDrive } from "@/components/crm/drive-board";
 import { ObjectPage } from "@/components/crm/object-page";
 import { MemberAvatar, PageLoading } from "@/components/crm/ui";
 import { type CrmRecord, relationOf, useSettings, useUpdateRecord } from "@/lib/crm/client";
@@ -38,7 +39,10 @@ function LayoutSwitch({ layout, onChange }: { layout: "list" | "board"; onChange
   );
 }
 
-function DealCard({ deal, currency, onOpen }: { deal: CrmRecord; currency: string; onOpen: () => void }) {
+type Receipt = { text: string; tone: "moved" | "quiet"; title?: string };
+
+/** Receipts and suggested moves come from the self-driving summary: a move with the customer's words, a quiet deal, a stage change waiting in Review. */
+function DealCard({ deal, currency, onOpen, receipt, ghost }: { deal: CrmRecord; currency: string; onOpen: () => void; receipt?: Receipt; ghost?: boolean }) {
   const company = relationOf(deal.data.company_id);
   const owner = typeof deal.data.owner === "string" ? deal.data.owner : null;
   return (
@@ -47,7 +51,14 @@ function DealCard({ deal, currency, onOpen }: { deal: CrmRecord; currency: strin
       draggable
       onDragStart={(event) => event.dataTransfer.setData("text/deal-id", deal.record_id)}
       onClick={onOpen}
-      className="flex w-full flex-col gap-1.5 rounded-[12px] border border-ky-hairline bg-ky-card p-3 text-left shadow-ky-card hover:bg-ky-hover"
+      className={cn(
+        "flex w-full flex-col gap-1.5 rounded-[12px] border bg-ky-card p-3 text-left shadow-ky-card hover:bg-ky-hover",
+        ghost
+          ? "border-[1.5px] border-dashed border-[color-mix(in_oklab,var(--ky-color-accent-default),transparent_35%)]"
+          : receipt?.tone === "moved"
+            ? "border-[color-mix(in_oklab,var(--ky-color-accent-default),transparent_45%)]"
+            : "border-ky-hairline",
+      )}
     >
       <span className="text-[13px] leading-5 font-semibold break-words text-ky-ink">{String(deal.data.name ?? "")}</span>
       {company ? <span className="truncate text-[12px] text-ky-ink-2">{company.label}</span> : null}
@@ -57,6 +68,12 @@ function DealCard({ deal, currency, onOpen }: { deal: CrmRecord; currency: strin
         <span className="flex-1" />
         {owner ? <MemberAvatar userId={owner} size={18} /> : null}
       </span>
+      {ghost ? <span className="text-[11.5px] text-olive-ink">Suggested move · waits for you in Review</span> : null}
+      {!ghost && receipt ? (
+        <span title={receipt.title} className={cn("line-clamp-2 rounded-[6px] px-1.5 py-0.5 text-[11.5px]", receipt.tone === "moved" ? "bg-olive-tint text-olive-ink" : "bg-clay-tint text-clay-ink")}>
+          {receipt.text}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -64,6 +81,7 @@ function DealCard({ deal, currency, onOpen }: { deal: CrmRecord; currency: strin
 function Board({ rows, stages, currency, onOpen }: { rows: CrmRecord[]; stages: Stage[]; currency: string; onOpen: (row: CrmRecord) => void }) {
   const update = useUpdateRecord("deals");
   const [over, setOver] = useState<string | null>(null);
+  const { receipts, ghosts } = boardMarks(useDrive().data);
   const known = new Set(stages.map((stage) => stage.id));
   const columns = [...stages, ...(rows.some((row) => !known.has(String(row.data.stage ?? ""))) ? [{ id: "", label: "No stage", kind: "open" as const }] : [])];
   return (
@@ -100,8 +118,15 @@ function Board({ rows, stages, currency, onOpen }: { rows: CrmRecord[]; stages: 
             </header>
             <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
               {items.map((deal) => (
-                <DealCard key={deal.record_id} deal={deal} currency={currency} onOpen={() => onOpen(deal)} />
+                <div key={deal.record_id} className={cn(ghosts.has(deal.record_id) && "opacity-45")}>
+                  <DealCard deal={deal} currency={currency} onOpen={() => onOpen(deal)} receipt={receipts.get(deal.record_id)} />
+                </div>
               ))}
+              {rows
+                .filter((deal) => stage.id && ghosts.get(deal.record_id) === stage.id)
+                .map((deal) => (
+                  <DealCard key={`ghost-${deal.record_id}`} deal={deal} currency={currency} onOpen={() => onOpen(deal)} ghost />
+                ))}
             </div>
           </section>
         );

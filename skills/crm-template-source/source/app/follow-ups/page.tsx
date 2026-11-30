@@ -3,15 +3,111 @@
 import { Check } from "lucide-react";
 import { Suspense, useMemo } from "react";
 import { ObjectPage } from "@/components/crm/object-page";
+import { PageFrame } from "@/components/crm/page-frame";
+import { RecordPanel } from "@/components/crm/record-view";
 import { Segmented } from "@/components/crm/segmented";
-import { MemberChip, PageLoading, RecordChip, Tag } from "@/components/crm/ui";
-import { type CrmRecord, relationOf, text, useUpdateRecord } from "@/lib/crm/client";
-import { formatDate, todayIso } from "@/lib/crm/display";
-import { useQueryState } from "@/lib/crm/url";
+import { ClockButtons, REASON_LABEL } from "@/components/crm/self-driving";
+import { EmptyState, InlineError, MemberChip, PageLoading, RecordChip, SkeletonRows, Tag } from "@/components/crm/ui";
+import { type CrmRecord, relationOf, text, useRecords, useUpdateRecord } from "@/lib/crm/client";
+import { formatDate, relativeTime, todayIso } from "@/lib/crm/display";
+import { parseRecordParam, useQueryState } from "@/lib/crm/url";
 import { readUrlState } from "@/lib/url-state";
 import { cn } from "@/lib/utils";
 
 const VIEWS = ["open", "done"] as const;
+const PAGES = ["clocks", "todos"] as const;
+
+function whenLabel(value: string | null) {
+  if (!value) return "";
+  const at = new Date(value);
+  if (at.getTime() <= Date.now()) return "on the next run";
+  return at.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function ClockRow({ clock }: { clock: CrmRecord }) {
+  const deal = relationOf(clock.data.deal_id);
+  const person = relationOf(clock.data.person_id);
+  const status = String(clock.data.status ?? "");
+  const reason = String(clock.data.reason ?? "");
+  const live = ["scheduled", "drafted", "asked"].includes(status);
+  return (
+    <li className="flex flex-col gap-1.5 border-b border-ky-divider py-3 min-[720px]:flex-row min-[720px]:items-start min-[720px]:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <Tag tone={reason === "promise" ? "sun" : reason === "idle" ? "clay" : "sage"}>{REASON_LABEL[reason] ?? reason}</Tag>
+          <span className="min-w-0 text-[13px] font-semibold text-ky-ink">
+            {person ? `${person.label} · ` : ""}
+            {String(clock.data.title ?? "")}
+          </span>
+        </span>
+        <span className="flex flex-wrap items-center gap-2 text-[12px] text-ky-ink-3">
+          {status === "scheduled" ? <span>Drafts {whenLabel(text(clock, "due_at"))}</span> : null}
+          {status === "drafted" ? <span>Draft ready in the customer&apos;s thread · {relativeTime(text(clock, "drafted_at"))}</span> : null}
+          {status === "asked" ? <span>{String(clock.data.nudge_count ?? 2)} nudges, no reply · keep chasing or mark lost?</span> : null}
+          {!live ? <span>{status === "sent" ? "Nudge sent" : `Stopped: ${text(clock, "stop_reason") ?? "closed"}`} · {relativeTime(clock.updated_at)}</span> : null}
+          {text(clock, "detail") && live ? <span>· {text(clock, "detail")}</span> : null}
+          {deal ? <RecordChip type="deal" id={deal.id} name={deal.label} /> : null}
+          <MemberChip userId={text(clock, "owner")} />
+        </span>
+      </div>
+      {live ? <ClockButtons id={clock.record_id} status={status} compact /> : null}
+    </li>
+  );
+}
+
+/** Every open deal has a clock: drafts waiting for a person, what is scheduled, and what stopped by itself this week. */
+function Clocks() {
+  const weekAgo = useMemo(() => new Date(Date.now() - 7 * 86400000).toISOString(), []);
+  const live = useRecords("followups", { filters: [{ field_id: "status", operator: "in", value: ["scheduled", "drafted", "asked"] }], sorts: [{ field_id: "due_at", direction: "asc" }] });
+  const ended = useRecords("followups", {
+    filters: [
+      { field_id: "status", operator: "in", value: ["stopped", "sent"] },
+      { field_id: "updated_at", operator: "gte", value: weekAgo },
+    ],
+    sorts: [{ field_id: "updated_at", direction: "desc" }],
+  });
+  const ready = live.rows.filter((row) => row.data.status !== "scheduled");
+  const scheduled = live.rows.filter((row) => row.data.status === "scheduled");
+  const sections: Array<[string, CrmRecord[]]> = [
+    [`Draft ready · ${ready.length}`, ready],
+    [`Scheduled · ${scheduled.length}`, scheduled],
+    ["Stopped · this week", ended.rows],
+  ];
+  if (live.isError) return <InlineError message={live.error.message} />;
+  if (live.isPending) return <SkeletonRows columns={3} />;
+  if (!live.rows.length && !ended.rows.length)
+    return <EmptyState title="No clocks yet. Once your email sync runs, every open deal gets one: a nudge is drafted when a customer goes quiet, a promise falls due or a deal sits idle." />;
+  return (
+    <div className="flex flex-col gap-6">
+      {sections.map(([title, rows]) =>
+        rows.length ? (
+          <section key={title} className="flex flex-col">
+            <h2 className="border-b border-ky-hairline pb-1.5 text-[13px] font-semibold text-ky-ink">{title}</h2>
+            <ul>
+              {rows.map((row) => (
+                <ClockRow key={row.record_id} clock={row} />
+              ))}
+            </ul>
+          </section>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+function PageSwitch({ value, onChange }: { value: (typeof PAGES)[number]; onChange: (next: (typeof PAGES)[number]) => void }) {
+  return (
+    <Segmented
+      label="Follow-ups page"
+      value={value}
+      onChange={(next) => onChange(next as (typeof PAGES)[number])}
+      options={[
+        { id: "clocks", label: "Clocks" },
+        { id: "todos", label: "To-dos" },
+      ]}
+    />
+  );
+}
 
 function TaskRow({ task, onOpen }: { task: CrmRecord; onOpen: () => void }) {
   const update = useUpdateRecord("tasks");
@@ -50,6 +146,22 @@ function TaskRow({ task, onOpen }: { task: CrmRecord; onOpen: () => void }) {
 
 function FollowUpsPage() {
   const { params, update } = useQueryState();
+  const page = readUrlState(params, "page", PAGES, "clocks");
+  const record = parseRecordParam(params.get("record"));
+  if (page === "clocks")
+    return (
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <PageFrame title="Follow-ups" subtitle="Drafts wait in each customer's thread. Send is always yours." actions={<PageSwitch value={page} onChange={(next) => update({ page: next === "clocks" ? null : next })} />}>
+          <Clocks />
+        </PageFrame>
+        {record ? <RecordPanel type={record.type} id={record.id} onClose={() => update({ record: null })} /> : null}
+      </div>
+    );
+  return <TodoList />;
+}
+
+function TodoList() {
+  const { params, update } = useQueryState();
   const view = readUrlState(params, "view", VIEWS, "open");
   const baseFilters = useMemo(
     () => [view === "open" ? { field_id: "status", operator: "eq", value: "open" } : { field_id: "status", operator: "neq", value: "open" }],
@@ -67,6 +179,8 @@ function FollowUpsPage() {
       createDefaults={{ status: "open" }}
       emptyText={view === "open" ? "Nothing is waiting. Follow-ups you or your Automations add show up here." : "Nothing has been closed yet."}
       toolbarExtra={
+        <>
+        <PageSwitch value="todos" onChange={(next) => update({ page: next === "clocks" ? null : next })} />
         <Segmented
           label="Follow-up view"
           value={view}
@@ -76,6 +190,7 @@ function FollowUpsPage() {
             { id: "done", label: "Closed" },
           ]}
         />
+        </>
       }
       renderBody={(rows) => (
         <ul>

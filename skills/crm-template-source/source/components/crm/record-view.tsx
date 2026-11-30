@@ -7,7 +7,8 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { FieldDisplay, FieldEditor, MemberPicker, StageTag } from "@/components/crm/fields";
-import { EmptyState, InlineError, MemberChip, RecordAvatar, RecordChip, RecordTypeLabel, StateLabel, Tag } from "@/components/crm/ui";
+import { ClockButtons, Quote, changeLabel } from "@/components/crm/self-driving";
+import { EmptyState, InlineError, MemberChip, RecordAvatar, RecordChip, RecordTypeLabel, StateLabel, Tag, useMemberName } from "@/components/crm/ui";
 import { useKylonWorkspaceContext } from "@/components/providers/kylon-workspace-provider";
 import {
   AlertDialog,
@@ -26,6 +27,7 @@ import {
   relationOf,
   text,
   useCreateRecord,
+  useCrmAction,
   useDeleteRecord,
   useRecordContext,
   useSettings,
@@ -38,7 +40,7 @@ import { appRecordThreadHref, openKylonUrl } from "@/lib/kylon/bridge";
 import { ENTITY_RECORD, RECORD_ENTITY, RECORD_ROUTE, type RecordType, recordParam, useQueryState } from "@/lib/crm/url";
 import { cn } from "@/lib/utils";
 
-type TabKey = "overview" | "activity" | "followups" | "related" | "history";
+type TabKey = "overview" | "moves" | "activity" | "followups" | "related" | "history";
 
 const TYPE_LABEL: Record<RecordType, keyof ObjectLabels> = { company: "company", person: "person", account: "account", deal: "deal" };
 
@@ -431,6 +433,102 @@ function History({ data }: { data: RecordContext }) {
   );
 }
 
+const DEAL_FIELDS = new Set(["stage", "close_date", "amount", "next_step", "next_step_date", "owner", "contact"]);
+
+/** Who decided a change, in words: a named teammate when the id resolves, otherwise a plain label. */
+function Decider({ entry }: { entry: RecordContext["audit"][number] }) {
+  const name = useMemberName(entry.actor);
+  if (entry.actor_kind === "rule") return <span>by the agent · rule “{entry.rule}”</span>;
+  if (entry.actor_kind !== "person") return <span>by the agent</span>;
+  const verb = entry.source === "Undo" ? "undid a change" : entry.rule || entry.change_group ? "approved" : "changed it";
+  return name ? (
+    <>
+      <MemberChip userId={entry.actor} />
+      <span>{verb}</span>
+    </>
+  ) : (
+    <span>{verb === "approved" ? "Approved by a person" : verb === "changed it" ? "Changed by a person" : "Undone by a person"}</span>
+  );
+}
+
+/** "Why it moved": every change to the deal's pipeline fields, who decided, the customer's words, and Undo. */
+function WhyItMoved({ data }: { data: RecordContext }) {
+  const settings = useSettings().data;
+  const stages = settings?.deal_stages ?? [];
+  const action = useCrmAction();
+  const entries = data.audit.filter((entry) => {
+    if (entry.action === "create") return true;
+    const changes = entry.changes && typeof entry.changes === "object" ? Object.keys(entry.changes as Record<string, unknown>) : [];
+    return entry.action === "update" && changes.some((key) => DEAL_FIELDS.has(key));
+  });
+  if (!entries.length) return <p className="px-1 text-[13px] text-ky-ink-3">No moves yet. Changes from email and call recaps show here with the customer&apos;s words.</p>;
+  return (
+    <ol className="flex flex-col">
+      {entries.map((entry) => {
+        const changes = (entry.changes ?? {}) as Record<string, { from?: unknown; to?: unknown }>;
+        const parts = Object.entries(changes)
+          .filter(([key]) => DEAL_FIELDS.has(key))
+          .map(([field, change]) =>
+            changeLabel({ field, from: change.from == null ? null : String(change.from), to: field === "contact" ? JSON.stringify({ name: change.to }) : change.to == null ? null : String(change.to) }, stages, settings?.currency),
+          );
+        const undoable = !entry.undone_at && entry.action === "update" && (entry.actor_kind === "rule" || Boolean(entry.rule) || Boolean(entry.change_group)) && entry.source !== "Undo";
+        return (
+          <li key={entry.id} className={cn("flex gap-3 border-b border-ky-divider py-3 last:border-b-0", entry.undone_at && "opacity-55")}>
+            <span className="w-[64px] shrink-0 pt-0.5 text-[12px] text-ky-ink-3 tabular-nums">{formatDate(entry.at)}</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-[13px] leading-5 text-ky-ink">
+                {entry.action === "create" ? `Created${entry.source ? ` from ${entry.source}` : ""}` : parts.join(" · ")}
+                {entry.undone_at ? <span className="text-ky-ink-3"> · undone</span> : null}
+              </span>
+              <Quote quote={entry.quote} />
+              <span className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-ky-ink-3">
+                <Decider entry={entry} />
+                {entry.source && entry.action !== "create" && entry.source !== "Undo" ? <span>· {entry.source}</span> : null}
+                {entry.source_url ? (
+                  <a href={entry.source_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
+                    · open source
+                  </a>
+                ) : null}
+              </span>
+            </div>
+            {undoable ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={action.isPending}
+                onClick={() => action.mutate({ path: `/api/audit/${entry.id}/undo` }, { onError: (error) => toast.error(error.message), onSuccess: () => toast.success("Undone") })}
+              >
+                Undo
+              </Button>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** The deal's follow-up clock in one line, with its buttons. */
+function NextFollowUp({ clock }: { clock: NonNullable<RecordContext["clock"]> }) {
+  const due = new Date(clock.due_at);
+  const when = due.getTime() <= Date.now() ? "on the next run" : due.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const line =
+    clock.status === "drafted"
+      ? "A nudge is drafted in the customer's thread. Send it from the Draft Card there."
+      : clock.status === "asked"
+        ? "Two nudges, no reply. Keep chasing or mark lost?"
+        : `${clock.title}. If nothing changes, a nudge is drafted ${when}. Stops if they reply, book a call or a teammate emails them.`;
+  return (
+    <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-3 text-[13px]">
+      <span className="text-[12px] leading-5 text-ky-ink-3">Next follow-up</span>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-[13px] leading-5 text-ky-ink">{line}</span>
+        <ClockButtons id={clock.id} status={clock.status} compact />
+      </div>
+    </div>
+  );
+}
+
 function Tabs({ tabs, active, onChange }: { tabs: Array<{ key: TabKey; label: string; count?: number }>; active: TabKey; onChange: (tab: TabKey) => void }) {
   return (
     <div className="border-b border-ky-hairline">
@@ -473,7 +571,7 @@ function RecordSkeleton() {
   );
 }
 
-const TABS: TabKey[] = ["overview", "activity", "followups", "related", "history"];
+const TABS: TabKey[] = ["overview", "moves", "activity", "followups", "related", "history"];
 
 /** One record, two widths: the side panel next to a list, or its own page. */
 export function RecordView({
@@ -547,6 +645,7 @@ export function RecordView({
               </span>
             </div>
           ) : null}
+          {type === "deal" && data.clock ? <NextFollowUp clock={data.clock} /> : null}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {discussHref ? (
@@ -582,6 +681,7 @@ export function RecordView({
           onChange={(next) => update({ tab: next === "overview" ? null : next })}
           tabs={[
             { key: "overview", label: "Overview" },
+            ...(type === "deal" ? [{ key: "moves" as const, label: "Why it moved" }] : []),
             { key: "activity", label: "Activity", count: data.related.activities?.total },
             { key: "followups", label: "Follow-ups", count: openTasks },
             ...(type === "deal" ? [] : [{ key: "related" as const, label: "Related", count: relatedCount }]),
@@ -607,6 +707,7 @@ export function RecordView({
         ) : null}
         {tab === "followups" ? <FollowUps type={type} record={record} tasks={tasks} /> : null}
         {tab === "related" ? <Related type={type} data={data} labels={labels} onOpen={onOpen} /> : null}
+        {tab === "moves" ? <WhyItMoved data={data} /> : null}
         {tab === "history" ? <History data={data} /> : null}
       </div>
 

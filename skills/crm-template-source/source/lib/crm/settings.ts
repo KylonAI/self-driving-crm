@@ -22,6 +22,7 @@ function fromRow(row: DbRow | undefined): CrmSettings {
     deal_stages: stages,
     currency: (row?.currency as string | null) ?? "USD",
     amount_label: preset.amountLabel,
+    time_zone: (row?.time_zone as string | null) ?? "UTC",
     installed_at: iso(row?.installed_at),
   };
 }
@@ -92,6 +93,16 @@ export async function updateSettings(input: Record<string, unknown>): Promise<Cr
     const currency = String(input.currency ?? "").toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency)) throw new CrmError("currency must be a 3-letter code", 400);
     put("currency = ?", currency);
+  }
+  if ("time_zone" in input) {
+    const zone = String(input.time_zone ?? "").trim();
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    } catch {
+      throw new CrmError("time_zone must be an IANA zone such as America/Los_Angeles", 400);
+    }
+    if (!zone) throw new CrmError("time_zone must be an IANA zone such as America/Los_Angeles", 400);
+    put("time_zone = ?", zone);
   }
   if (input.installed === true) sets.push("installed_at = coalesce(installed_at, now())");
   if (sets.length) {
