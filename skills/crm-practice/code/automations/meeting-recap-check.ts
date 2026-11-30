@@ -42,7 +42,8 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
-  if (DRY_RUN && method !== 'GET') {
+  // A call that itself asks for a dry run ({ dry_run: true }) writes nothing, so it goes through.
+  if (DRY_RUN && method !== 'GET' && (body as any)?.dry_run !== true) {
     console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
     return { dry_run: true };
   }
@@ -222,7 +223,9 @@ async function readDeal(email: string, message: ReaderMessage, loadBody: () => P
 // Flow: diagrams/meeting-follow-up.md.
 
 // Every connected note-taker account. Keep expired ones listed: a re-authorised one is read again automatically.
-const NOTE_TAKERS: { provider: string; connection: string; listTool: string }[] = __NOTE_TAKERS__;
+// listArgs: arguments for the list call (Read AI's MCP caps limit at 10). getTool: when the list leaves the summary empty
+// (Read AI's MCP does), the tool that reads one meeting with its summary; called only for a matched meeting.
+const NOTE_TAKERS: { provider: string; connection: string; listTool: string; listArgs?: Record<string, unknown>; getTool?: string; getArgs?: Record<string, unknown> }[] = __NOTE_TAKERS__;
 const HOSTS: Record<string, { userId: string; firstName: string; mailboxConnection: string }> = __HOSTS__; // by host workspace user id
 const RECAP_PROMPT = `__PASTE_prompts/meeting-recap.md__`; // the prompt text from the line after "---"
 const STYLE_RULES = '__STYLE_RULES__'; // e.g. "No dashes as punctuation. Sign with first name only."
@@ -231,14 +234,22 @@ const HOUR = 3_600_000;
 
 type Recap = { id: string; title: string; start: number; participants: string[]; summary: string; actionItems: string; keyQuestions: string; url?: string };
 
+/** MCP connections return [{ type: "text", text: "<json>" }]; unwrap that to the provider's own JSON. */
+function unwrap(data: any): any {
+  if (Array.isArray(data) && data[0]?.type === 'text' && typeof data[0].text === 'string') {
+    try { return JSON.parse(data[0].text); } catch { return data; }
+  }
+  return data;
+}
+
 // Adapter per note taker: map the provider's list output to Recap. Log one item on the rehearsal and adjust.
 function toRecap(provider: string, m: any): Recap {
   return {
     id: `${provider}:${m.id ?? m.meeting_id ?? m.uuid}`,
     title: String(m.title ?? m.name ?? ''),
-    start: Date.parse(m.start_time ?? m.startTime ?? m.date ?? ''),
+    start: m.start_time_ms ? Number(m.start_time_ms) : Date.parse(m.start_time ?? m.startTime ?? m.date ?? ''),
     participants: addrs(JSON.stringify(m.participants ?? m.attendees ?? m.invitees ?? [])),
-    summary: String(m.summary ?? m.overview ?? '').slice(0, 6000),
+    summary: String(m.summary ?? m.overview ?? '').replace(/^None$|^null$/, '').slice(0, 6000),
     actionItems: JSON.stringify(m.action_items ?? m.actionItems ?? []).slice(0, 3000),
     keyQuestions: JSON.stringify(m.key_questions ?? m.questions ?? []).slice(0, 2000),
     url: m.report_url ?? m.url ?? m.share_url,
@@ -263,8 +274,9 @@ const recaps: Recap[] = [];
 let sourcesUp = 0;
 for (const nt of NOTE_TAKERS) {
   try {
-    const b: any = await tool(nt.connection, nt.listTool, { limit: 50 });
-    const items: any[] = b?.data?.meetings ?? b?.data?.items ?? b?.data?.transcripts ?? b?.data ?? [];
+    const b: any = await tool(nt.connection, nt.listTool, nt.listArgs ?? { limit: 50 });
+    const data = unwrap(b?.data);
+    const items: any[] = data?.meetings ?? data?.items ?? data?.transcripts ?? data?.data ?? data ?? [];
     recaps.push(...(Array.isArray(items) ? items : []).map((m) => toRecap(nt.provider, m)));
     sourcesUp += 1;
   } catch (e) {
@@ -292,6 +304,12 @@ for (const act of meetings) {
         done[act.record_id] = 'pinged';
       }
       continue;
+    }
+    // A list without summaries: read this one meeting in full.
+    const nt = NOTE_TAKERS.find((item) => match.id.startsWith(`${item.provider}:`));
+    if (!match.summary.trim() && nt?.getTool) {
+      const full = unwrap((await tool(nt.connection, nt.getTool, { id: match.id.slice(nt.provider.length + 1), ...(nt.getArgs ?? {}) }))?.data);
+      Object.assign(match, toRecap(nt.provider, full), { url: match.url });
     }
     if (!match.summary.trim()) continue; // cannot read it: skip, never invent notes
 
@@ -341,7 +359,7 @@ for (const act of meetings) {
     const root = await postInRecordThread('people', person.record_id, notes, [host.userId]);
 
     // 7. Draft handoff: saved code cannot present a Draft Card, so a one-shot turn in the same thread does it.
-    if (root && out.reply_needed !== false) {
+    if ((root || DRY_RUN) && out.reply_needed !== false) {
       await workspace('POST', `/rooms/${CRM_ROOM}/followups`, {
         title: `Follow up: draft the email to ${person.data.name ?? guest}`,
         due_at: new Date(Date.now() + 60_000).toISOString(),

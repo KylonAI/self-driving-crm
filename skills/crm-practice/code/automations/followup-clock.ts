@@ -42,7 +42,8 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
-  if (DRY_RUN && method !== 'GET') {
+  // A call that itself asks for a dry run ({ dry_run: true }) writes nothing, so it goes through.
+  if (DRY_RUN && method !== 'GET' && (body as any)?.dry_run !== true) {
     console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
     return { dry_run: true };
   }

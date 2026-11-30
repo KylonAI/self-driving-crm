@@ -42,7 +42,8 @@ async function tool(connection: string, name: string, args: Record<string, unkno
 
 /** Call the CRM App's API. A 404 returns null: "not found" is an answer, not a failure. */
 async function crm(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
-  if (DRY_RUN && method !== 'GET') {
+  // A call that itself asks for a dry run ({ dry_run: true }) writes nothing, so it goes through.
+  if (DRY_RUN && method !== 'GET' && (body as any)?.dry_run !== true) {
     console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
     return { dry_run: true };
   }
@@ -241,7 +242,8 @@ const outside = (a: { email: string }) => !isTeam(a.email) && !SKIP.has(a.email)
 /** The full text of one message, read only for the deal reader and never stored. */
 async function messageBody(id: string): Promise<string> {
   const b: any = await tool(CONNECTION, 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID', { message_id: id, format: 'full' });
-  return String(b?.data?.messageText ?? b?.data?.preview?.body ?? '');
+  const text = String(b?.data?.messageText ?? b?.data?.preview?.body ?? '');
+  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
 }
 
 const saved: any = await state.get({ view: 'latest' });

@@ -53,7 +53,7 @@ Each person connects their own account, in their own turn, and gets their own sy
 - Outlook: `references/sync-outlook.md` with `code/automations/outlook-sync.ts`.
 - Google Calendar or Outlook Calendar: `references/sync-calendar.md`.
 
-Agree the default scope first (outside parties only, subject and snippet rather than full bodies, 30-day backfill, a personal skip list).
+Agree the default scope first (outside parties only, subject and snippet rather than full bodies, 30-day backfill, a personal skip list). Tell them the deal reader reads the body of a customer's email in memory when that customer has an open deal and stores only the quoted sentence (`references/deal-updates.md`); turn it off per sync with `READ_DEALS = false` if they say no.
 
 A Google Workspace or Microsoft 365 admin can instead set up one company-wide mail capture that covers every teammate's customer mail without each person connecting (`references/mail-gateway.md`). Offer it when the team is large or wants no per-person setup; it needs the admin's approval and covers only mail with outside parties.
 
@@ -66,6 +66,10 @@ Mail from tools the team chose not to connect (scheduler confirmations, note-tak
 ## 6. Meeting recaps and follow-up drafts
 
 Ask which note taker they use (Read AI, Fireflies, Otter, Fathom, Granola, tl;dv, Zoom, Google Meet, or none). Sync recaps with `references/sync-meeting-notes.md`. Then add the follow-up step in `references/meeting-follow-up.md`: after each customer meeting, an email **Draft Card** from the mailbox of whoever ran the meeting, in that customer's own thread, replying in their latest email thread with the guest. A person reviews and sends it.
+
+## 6b. Follow-up clock
+
+Once the mail syncs log direction and thread, add `code/automations/followup-clock.ts` (`references/follow-up-clock.md`): one Automation for the team that drafts a nudge in the customer's thread when a deal goes quiet, a recap promise falls due or a deal sits idle. Rehearse it with `DRY_RUN = true` and show the nudges it would have drafted before saving. A person always sends.
 
 ## 7. Product and website analytics
 
