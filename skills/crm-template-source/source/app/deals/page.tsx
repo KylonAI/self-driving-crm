@@ -81,7 +81,7 @@ function DealCard({ deal, currency, onOpen, receipt, ghost }: { deal: CrmRecord;
 function Board({ rows, stages, currency, onOpen }: { rows: CrmRecord[]; stages: Stage[]; currency: string; onOpen: (row: CrmRecord) => void }) {
   const update = useUpdateRecord("deals");
   const [over, setOver] = useState<string | null>(null);
-  const { receipts, ghosts } = boardMarks(useDrive().data);
+  const { receipts, ghosts } = boardMarks(useDrive({ poll: false }).data);
   const known = new Set(stages.map((stage) => stage.id));
   const columns = [...stages, ...(rows.some((row) => !known.has(String(row.data.stage ?? ""))) ? [{ id: "", label: "No stage", kind: "open" as const }] : [])];
   return (

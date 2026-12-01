@@ -9,4 +9,6 @@ export function middleware(request: Request) {
   // Directory handlers check membership themselves; business handlers keep their ACLs.
 }
 
-export const config = { matcher: ["/:path*"] };
+// Skip build assets and fonts; every other path still runs, so encoded or trailing-slash variants of the two
+// guarded paths are caught after decoding above.
+export const config = { matcher: ["/((?!_next/static|_next/image|fonts/).*)"] };

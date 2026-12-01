@@ -47,16 +47,29 @@ async function crm(method: string, path: string, body?: unknown, query: Record<s
     console.log('[dry-run] crm', method, path, JSON.stringify(body ?? null).slice(0, 1500));
     return { dry_run: true };
   }
-  const r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
-    method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method, path, query, ...(body !== undefined ? { body } : {}) }),
-  });
-  const j: any = await r.json().catch(() => null);
-  const resp = j?.result?.response;
-  if (resp?.status === 404) return null;
-  if (!r.ok || !resp?.ok) throw new Error(`crm ${method} ${path}: ${r.status}/${resp?.status ?? ''} ${String(resp?.text ?? '').slice(0, 200)}`);
-  return resp.body;
+  // Reads, and intake writes that carry a source_ref (the intake ignores a repeat), are safe to retry.
+  const retryable = method === 'GET' || (path === '/api/intake' && typeof (body as any)?.source_ref === 'string');
+  for (let attempt = 0; ; attempt++) {
+    let r: Response;
+    try {
+      r = await fetch(`${P2}/workspaces/${WS}/apps/${APP}/api`, {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method, path, query, ...(body !== undefined ? { body } : {}) }),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (e) {
+      if (retryable && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
+      throw new Error(`crm ${method} ${path}: ${String(e).slice(0, 200)}`);
+    }
+    const j: any = await r.json().catch(() => null);
+    const resp = j?.result?.response;
+    if (resp?.status === 404) return null;
+    const status = Number(resp?.status ?? r.status);
+    if (retryable && (status === 429 || status >= 500 || r.status === 429 || r.status >= 500) && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
+    if (!r.ok || !resp?.ok) throw new Error(`crm ${method} ${path}: ${r.status}/${resp?.status ?? ''} ${String(resp?.text ?? '').slice(0, 200)}`);
+    return resp.body;
+  }
 }
 
 /** Workspace REST (messages, threads, follow-ups). POSTs are never retried, so nothing is posted twice. */
@@ -77,30 +90,54 @@ async function workspace(method: string, path: string, body?: unknown): Promise<
   }
 }
 
+/**
+ * Set when the last modelJson call returned null because the model could not be reached (rate limit, overload,
+ * timeout), not because it answered badly. A caller that must not lose the item checks it and retries next run.
+ */
+let modelUnavailable: string | null = null;
+
 /** One tool-free model call over supplied material. Returns the parsed JSON object, or null. */
 async function modelJson(system: string, input: unknown, maxTokens = 1500, model = MODEL): Promise<any | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  modelUnavailable = null;
+  let strict = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let out: any;
     try {
-      const res = await proxy.fetch('/proxy/anthropic-vertex/v1/messages', {
+      const res: any = await proxy.fetch('/proxy/anthropic-vertex/v1/messages', {
         method: 'POST',
         headers: { 'anthropic-version': '2023-06-01' },
         body: {
           model,
           max_tokens: maxTokens,
-          system: system + (attempt ? '\nReturn exactly one JSON object and nothing else.' : ''),
+          system: system + (strict ? '
+Return exactly one JSON object and nothing else.' : ''),
           messages: [{ role: 'user', content: JSON.stringify(input) }],
         },
         timeoutMs: 60_000,
       });
-      const out: any = await res.json();
-      const text = (out?.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
-      const a = text.indexOf('{');
-      const z = text.lastIndexOf('}');
-      if (a >= 0 && z > a) return JSON.parse(text.slice(a, z + 1));
+      const status = Number(res?.status ?? 200);
+      out = await res.json().catch(() => null);
+      if (status >= 400 || out?.type === 'error') {
+        modelUnavailable = `model ${status} ${String(out?.error?.type ?? '')}`.trim();
+        const after = Number(res?.headers?.get?.('retry-after'));
+        if (attempt < 2) await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 30) * 1000 : 3000 * (attempt + 1));
+        continue;
+      }
     } catch (e) {
-      if (attempt === 1) console.error('model', String(e).slice(0, 200));
-      await sleep(3000);
+      modelUnavailable = String(e).slice(0, 200);
+      if (attempt === 2) console.error('model', modelUnavailable);
+      else await sleep(3000 * (attempt + 1));
+      continue;
     }
+    modelUnavailable = null;
+    const text = (out?.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+    const a = text.indexOf('{');
+    const z = text.lastIndexOf('}');
+    if (a >= 0 && z > a) {
+      try { return JSON.parse(text.slice(a, z + 1)); } catch { /* not JSON: ask once more, strictly */ }
+    }
+    if (strict) return null;
+    strict = true;
   }
   return null;
 }
@@ -200,6 +237,8 @@ async function readDeal(email: string, message: ReaderMessage, loadBody: () => P
   const body = ownWords(await loadBody());
   if (!body.trim()) return null;
   const out = await modelJson(DEAL_READER_PROMPT, { today: new Date().toISOString().slice(0, 10), time_zone: context.time_zone, message: { ...message, body }, deals, stages: context.stages }, 1200);
+  // The model was unreachable: fail this item so it is read again next run, instead of logging it without its changes.
+  if (!out && modelUnavailable) throw new Error(`deal reader: ${modelUnavailable}`);
   if (!out || !Array.isArray(out.changes)) return null;
   const dealId = deals.some((deal) => deal.id === out.deal_id) ? out.deal_id : deals.length === 1 ? deals[0].id : null;
   if (!dealId) return null;

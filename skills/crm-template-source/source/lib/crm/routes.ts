@@ -19,6 +19,9 @@ import {
 
 type Params = { params: Promise<Record<string, string>> };
 
+/** Checks a generic create or update before it is written; throw a CrmError to refuse it. */
+export type WriteGuard = (data: Record<string, unknown>, mode: "create" | "update") => void;
+
 async function readData(request: Request): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
@@ -32,7 +35,7 @@ async function readData(request: Request): Promise<Record<string, unknown>> {
   return data as Record<string, unknown>;
 }
 
-export function collectionRoutes(spec: CrmEntitySpec) {
+export function collectionRoutes(spec: CrmEntitySpec, guard?: WriteGuard) {
   return {
     async GET(request: Request) {
       noStore();
@@ -49,7 +52,9 @@ export function collectionRoutes(spec: CrmEntitySpec) {
       const denied = requireAuthenticatedAppCaller(request);
       if (denied) return denied;
       try {
-        const row = await createRecord(spec, await readData(request), requestActor(request).actorId);
+        const data = await readData(request);
+        guard?.(data, "create");
+        const row = await createRecord(spec, data, requestActor(request).actorId);
         return Response.json(toResponse(spec, row), { status: 201 });
       } catch (error) {
         return errorResponse(error);
@@ -58,7 +63,7 @@ export function collectionRoutes(spec: CrmEntitySpec) {
   };
 }
 
-export function recordRoutes(spec: CrmEntitySpec) {
+export function recordRoutes(spec: CrmEntitySpec, guard?: WriteGuard) {
   const idOf = async (context: Params) => (await context.params)[spec.recordIdParam] ?? "";
   return {
     async GET(request: Request, context: Params) {
@@ -77,7 +82,9 @@ export function recordRoutes(spec: CrmEntitySpec) {
       const denied = requireAuthenticatedAppCaller(request);
       if (denied) return denied;
       try {
-        const row = await updateRecord(spec, await idOf(context), await readData(request), requestActor(request).actorId);
+        const data = await readData(request);
+        guard?.(data, "update");
+        const row = await updateRecord(spec, await idOf(context), data, requestActor(request).actorId);
         return Response.json(toResponse(spec, row));
       } catch (error) {
         return errorResponse(error);
@@ -96,3 +103,15 @@ export function recordRoutes(spec: CrmEntitySpec) {
     },
   };
 }
+
+/**
+ * Review decisions teach learned rules, so they are made only through the resolve endpoints, which apply
+ * the change and record who decided. The generic API may open items and edit their wording, nothing more.
+ */
+export const reviewItemGuard: WriteGuard = (data, mode) => {
+  for (const key of ["resolved_by", "resolved_at", "rule", "change_group"]) {
+    if (key in data) throw new CrmError(`${key} is set by Review, not through this endpoint`, 400);
+  }
+  if ("status" in data && (mode === "update" || data.status !== "open"))
+    throw new CrmError("Resolve review items with POST /api/review-items/{review_id}/resolve", 400);
+};

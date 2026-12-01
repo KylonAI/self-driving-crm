@@ -50,8 +50,18 @@ export interface DriveData {
   sources: Array<{ id: string; label: string; lit: boolean; account: string | null }>;
 }
 
-export function useDrive() {
-  return useQuery({ queryKey: crmKeys.drive(), queryFn: () => api<DriveData>("/api/drive"), refetchInterval: 15_000 });
+/**
+ * The Drive summary is the heaviest read in the app. Kylon's refresh push already invalidates it when data
+ * changes, so polling is only a fallback: once a minute while the tab is visible, and off for pages
+ * (like the deals board) that only borrow its marks.
+ */
+export function useDrive({ poll = true }: { poll?: boolean } = {}) {
+  return useQuery({
+    queryKey: crmKeys.drive(),
+    queryFn: () => api<DriveData>("/api/drive"),
+    refetchInterval: poll ? 60_000 : false,
+    refetchIntervalInBackground: false,
+  });
 }
 
 /** Suggested moves (a stage change waiting in Review) and receipts (a move in the last day, or a quiet deal) per deal. */

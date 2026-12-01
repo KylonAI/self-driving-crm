@@ -46,7 +46,7 @@ deterministic fixtures from `data/opportunities.seed.json`.
 - Normalize database, API, workspace, form, or file values before they enter the business model. Add source-specific decoding under `lib/time/adapters/`.
 - Converting a `Date` or `Instant` to `DateOnly` requires an explicit time zone.
 - Extend `lib/time/` with the installed `date-fns` dependency and native `Date`/`Intl`; do not add another date library.
-- After changing date behavior or adding an adapter, run `pnpm test:time`.
+- After changing date behavior or adding an adapter, run `pnpm test` (Node 21+ expands the quoted test globs).
 
 ## Structure
 

@@ -60,6 +60,30 @@ export interface Decision {
   status: string;
   resolved_by: string | null;
   resolved_at: string;
+  /** Items from one message share a group and are decided with one click. */
+  change_group?: string | null;
+}
+
+/**
+ * The decisions that may teach a rule, newest first. An approval counts only when a person made it
+ * (an Agent approving its own proposals must not teach itself), and one click on a change group counts
+ * once however many items of the kind it held. A "keep as is" always counts, whoever made it, so it
+ * can only make the CRM more careful.
+ */
+export function countableDecisions(latestFirst: Decision[], isPerson: (actor: string | null) => boolean): Decision[] {
+  const groups = new Set<string>();
+  const out: Decision[] = [];
+  for (const decision of latestFirst) {
+    if (decision.status === "accepted") {
+      if (!isPerson(decision.resolved_by)) continue;
+      if (decision.change_group) {
+        if (groups.has(decision.change_group)) continue;
+        groups.add(decision.change_group);
+      }
+    }
+    out.push(decision);
+  }
+  return out;
 }
 
 /**

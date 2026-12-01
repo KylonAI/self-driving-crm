@@ -1,7 +1,7 @@
 import "server-only";
 
 import { queryRows, type DbRow } from "@/lib/db";
-import { type CrmEntitySpec, accounts, activities, companies, deals, people, reviewItems, tasks } from "@/lib/crm/entities";
+import { type CrmEntitySpec, type CrmFieldSpec, accounts, activities, companies, deals, people, reviewItems, tasks } from "@/lib/crm/entities";
 import { type DealChangeOutcome, findOpenDeal, legacyChangeSet, parseDealChanges, proposeDealChanges } from "@/lib/crm/deal-changes";
 import { onCustomerActivity } from "@/lib/crm/followups";
 import { CrmError, createRecord, normalizeDomain, updateRecord, writeValues } from "@/lib/crm/server";
@@ -66,6 +66,29 @@ function emailDomain(email: unknown): string | null {
   return domain && !FREE_MAIL.has(domain) ? domain : null;
 }
 
+/** A calendar date as written: pg reads DATE columns as local midnight, so toISOString() can be a day early. */
+function calendarDate(value: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
+/** Whether an incoming value equals what the record has, and how to show the current value. */
+function compareValue(field: CrmFieldSpec | undefined, current: unknown, value: unknown): { same: boolean; shown: string } {
+  if (current instanceof Date) {
+    if (field?.includeTime) {
+      // Compare instants to the second, so "10:00+08:00" equals a stored "02:00Z".
+      const incoming = Date.parse(String(value));
+      const same = Number.isFinite(incoming) && Math.floor(incoming / 1000) === Math.floor(current.getTime() / 1000);
+      return { same, shown: current.toISOString().slice(0, 19) };
+    }
+    const shown = calendarDate(current);
+    return { same: shown === String(value).slice(0, 10), shown };
+  }
+  const numeric = field && ["number", "currency", "percent"].includes(field.type);
+  const same = numeric ? Number(current) === Number(value) : String(current).toLowerCase() === String(value).toLowerCase();
+  return { same, shown: String(current) };
+}
+
 /** Fills the blanks of an existing record; a different non-empty value becomes a Review item. */
 async function mergeInto(
   spec: CrmEntitySpec,
@@ -87,13 +110,21 @@ async function mergeInto(
       continue;
     }
     const field = spec.fields.find((item) => item.key === key);
-    const shown = current instanceof Date ? current.toISOString().slice(0, field?.includeTime ? 19 : 10) : current;
-    const numeric = field && ["number", "currency", "percent"].includes(field.type);
-    const incomingShown = typeof value === "string" && field?.includeTime ? value.slice(0, 19) : value;
-    const same = numeric
-      ? Number(shown) === Number(value)
-      : String(shown).toLowerCase() === String(incomingShown).toLowerCase();
+    const { same, shown } = compareValue(field, current, value);
     if (!same && key !== "source") {
+      // One open item per field and value, and a value someone already dismissed stays dismissed;
+      // otherwise every hourly sync of the same email would add the same conflict again.
+      const seen = await findOne(
+        `SELECT id, status FROM crm_review_items
+          WHERE kind = 'conflict' AND entity = ? AND record_id = ? AND field = ? AND lower(proposed_value) = lower(?)
+            AND status IN ('open', 'dismissed')
+          ORDER BY (status = 'open') DESC LIMIT 1`,
+        [spec.id, String(existing.id), key, String(value)],
+      );
+      if (seen) {
+        if (seen.status === "open") reviews.push(String(seen.id));
+        continue;
+      }
       const title = `${spec.label} ${String(existing[spec.titleField] ?? existing.id)}: ${key} differs`;
       const review = await createRecord(
         reviewItems,

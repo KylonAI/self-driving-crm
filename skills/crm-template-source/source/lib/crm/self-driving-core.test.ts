@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alwaysAsks, businessDaysAfter, changeKind, ruleKindFor, ruleStreak, weekStart, zonedTime } from "./self-driving-core";
+import { alwaysAsks, businessDaysAfter, changeKind, countableDecisions, ruleKindFor, ruleStreak, weekStart, zonedTime } from "./self-driving-core";
 
 test("kind of change names the field and the channel", () => {
   assert.equal(changeKind("stage", "email"), "Stage from email");
@@ -40,4 +40,13 @@ test("always-ask changes count toward no rule, so they cannot teach or break one
   assert.equal(ruleKindFor("amount", 5000, "email", ["lost"]), null);
   assert.equal(ruleKindFor("owner", "user_1", "call", ["lost"]), null);
   assert.equal(ruleKindFor("stage", "proposal", "email", ["lost"]), "Stage from email");
+});
+
+test("only a person's approvals teach a rule, and one click on a change group counts once", () => {
+  const isPerson = (actor: string | null) => Boolean(actor?.startsWith("user_"));
+  const by = (resolved_by: string | null, status = "accepted", change_group: string | null = null) => ({ status, resolved_by, resolved_at: "2026-11-01", change_group });
+  assert.equal(ruleStreak(countableDecisions([by("agent_1"), by("agent_1"), by("agent_1")], isPerson)).covered, false);
+  assert.equal(ruleStreak(countableDecisions([by("user_1", "accepted", "g1"), by("user_1", "accepted", "g1"), by("user_1", "accepted", "g1")], isPerson)).approved, 1);
+  assert.equal(ruleStreak(countableDecisions([by("user_1", "accepted", "g1"), by("user_1", "accepted", "g2"), by("user_2")], isPerson)).covered, true);
+  assert.equal(ruleStreak(countableDecisions([by("user_1"), by("agent_1", "dismissed"), by("user_1"), by("user_1")], isPerson)).approved, 1);
 });
