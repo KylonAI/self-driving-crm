@@ -19,3 +19,18 @@ One page, written for the business owner, not for engineers. Use their words for
 - An HTML page with diagrams (Mermaid is fine) and short tables; under about 1,500 words.
 - End with the approval card: Approve as is / Approve with changes / Not yet.
 - Save the approved version next to the brief, with the date and who approved.
+
+## Default stage sets by business type
+
+Starting points for the plan card on the quick start path and for the stages section of a full design. Use the person's own words where they have them; stage ids are lower_snake_case and never change once deals use them.
+
+| Business type | Stages |
+|---|---|
+| Agency | Lead, Discovery call, Proposal sent, Signed, Onboarding, Active client, Renewal |
+| SaaS | Lead, Demo booked, Trial, Proposal, Closed won, Onboarding, Expansion |
+| Services | Inquiry, Call booked, Quote sent, Booked, Delivered, Repeat |
+| E-commerce (B2B or wholesale) | Lead, Sample sent, Quote sent, First order, Repeat buyer |
+| Real estate | New lead, Contacted, Showing booked, Offer, Under contract, Closed |
+| Other | Lead, Qualified, Proposal, Won, Active, Lost |
+
+Every set also has **Lost** (or **Closed lost**) as an end stage, so a closed deal never needs a new stage later.

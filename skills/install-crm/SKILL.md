@@ -10,13 +10,25 @@ The App is a plain CRM: tables, pages and one write door (`POST /api/intake`). T
 
 ## Ground rules
 
-- **Design before build.** Steps 1 to 4 only ask, read and write a design. No App, Automation, connection grant or import is created before the person approves the design in step 4.
+- **Design before build.** Steps 1 to 4 only ask, read and write a design. No App, Automation, connection grant or import is created before the person approves the design in step 4. On the quick start path (below) the one-screen plan card takes the place of the design page and gates the build the same way.
 - **One door.** Every sync, import and Automation writes customer data through `POST /api/intake` (see `references/intake.md`). Never write rows any other way, so matching, de-duplication and Review keep working.
 - **Each person's own account.** Personal sources (mailboxes, calendars, note takers) are connected by their owner and read under that owner's own access. Never grant a personal connection to the App or to yourself, and never read one person's mailbox with another person's access.
 - **Nothing moves without a yes.** Show what you plan to read, import or change and wait for the person's OK. Existing data stays where it is until they confirm the CRM has it.
 - **Stay on topic.** When you look through mail or the workspace, mention only what touches customers and tools. Never quote private email content back.
 - **Nothing outbound.** This skill never sends email, messages or posts to customers.
 - **Ask with cards, never with a list of questions in chat.** Every question goes out as a Kylon card (`ui send`) with clickable options, a recommended option, and a submit button; ready-made cards are in `references/interview-cards.md`. Prefill what you already know. Keep each message short.
+
+## Quick start (no existing CRM)
+
+Use this path when the person has no CRM yet, or keeps customers in a spreadsheet, and wants to see it working first. Everything in the ground rules still applies; only the order and the amount of asking change.
+
+1. **One interview card.** Ask what they sell and to whom (agency, SaaS, services, e-commerce, real estate, other), team size, and whether mail runs on Google Workspace or Microsoft 365. Skip the other two interview rounds for now.
+2. **One-screen plan card instead of the design page.** Show the pipeline stages for their kind of business (from the stage sets in `references/architecture-design.md`), the objects (companies, people, deals) and the first sources you will connect, with **Approve** and **Change**. Their Approve is the authorization for the build, exactly like the design approval in step 4. Record it in the brief with the date.
+3. **Build.** Step 5 with the approved stages and an empty database.
+4. **Their own mailbox and calendar first.** Step 9 for the person who started, under their own access, with the default scope (outside conversations only, subject and snippet, no bodies, 30-day backfill). After the first run, show the first 20 companies and people it found and the meetings that became follow-ups.
+5. **Spreadsheet, if there is one.** The person drops the file in the Room. Match its columns to CRM fields on a card, import 20 rows through `/api/intake` as a trial, and import the rest after their OK (step 6, items 5 to 7).
+6. **Checklist card.** Post one card in the Room and tick it as they go: connect your mailbox, see your first 20 customers, settle your first Review item. Then offer the same mailbox and calendar setup to the rest of the team, each person in their own turn.
+7. **Later, once.** After the first week, offer the mailbox scan from step 2 to find the other tools they run on, and add sources the usual way (step 8 and back to a plan card for anything new).
 
 ## Phase 1 · Ask
 
