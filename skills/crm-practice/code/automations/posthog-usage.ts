@@ -230,6 +230,14 @@ const week = isoWeek(new Date(nowMs));
 // Accounts and the people of their companies (usage is counted per person email, then summed per account).
 const accounts = await listAll('/api/accounts');
 const people = await listAll('/api/people');
+const companies = new Map((await listAll('/api/companies')).map((c) => [String(c.record_id), c]));
+/** The intake matches an account by name within its company, so every write names the company too;
+ *  `account: { name }` alone would open a second account for any account that has a company. */
+function accountRef(a: any): Record<string, unknown> {
+  const co = companies.get(String(relId(a.data?.company_id)));
+  const company = co ? (co.data?.domain ? { domain: String(co.data.domain) } : { name: String(co.data?.name ?? '') }) : null;
+  return { ...(company ? { company } : {}), account: { name: String(a.data?.name ?? '') } };
+}
 const byCompany = new Map<string, string[]>();
 for (const p of people) {
   const c = relId(p.data?.company_id);
@@ -238,6 +246,7 @@ for (const p of people) {
 }
 const emails = [...new Set(people.map((p) => String(p.data?.email ?? '').toLowerCase()).filter((e) => e.includes('@') && !isTeam(e)))];
 const usage = new Map<string, any>();
+// PostHog returns at most 100 rows unless the query sets a LIMIT; without it, people past the 100th read as idle.
 for (let i = 0; i < emails.length; i += 500) {
   const list = emails.slice(i, i + 500).map(sqlString).join(', ');
   const keyEvents = KEY_EVENTS.map(sqlString).join(', ');
@@ -247,7 +256,8 @@ for (let i = 0; i < emails.length; i += 500) {
       countIf(event IN (${keyEvents}) AND timestamp > now() - INTERVAL 14 DAY) AS actions_14d,
       countIf(event IN (${keyEvents}) AND timestamp <= now() - INTERVAL 14 DAY) AS actions_prev_14d,
       max(timestamp) AS last_active
-    FROM events WHERE person.properties.${EMAIL_PROPERTY} IN (${list}) AND timestamp > now() - INTERVAL 28 DAY GROUP BY email`)) usage.set(String(r.email).toLowerCase(), r);
+    FROM events WHERE person.properties.${EMAIL_PROPERTY} IN (${list}) AND timestamp > now() - INTERVAL 28 DAY GROUP BY email
+    LIMIT 1000`)) usage.set(String(r.email).toLowerCase(), r);
 }
 // An empty answer looks exactly like a quiet customer base. Refuse to flag anyone when PostHog saw nobody at all.
 if (emails.length > 0 && usage.size === 0) throw new Error('posthog returned no usage for any customer email: check the project id and the email property before trusting zeros');
@@ -279,7 +289,7 @@ for (const a of accounts) {
   const res = await crm('POST', '/api/intake', {
     source: SOURCE,
     source_ref: `usage:${id}:${week}`, // one per account per week; re-runs in the same week change nothing
-    account: { name },
+    ...accountRef(a),
     activity: { kind: 'other', subject: `Usage this week: ${p7} active users, ${a7} key actions`, occurred_at: new Date(nowMs).toISOString(), summary: last ? `Last activity ${new Date(last).toISOString()} UTC. Last 14 days: ${p14} active users, ${a14} key actions.` : 'No activity in 28 days.' },
   });
   if (!res?.activity?.duplicate) written += 1;
@@ -353,7 +363,7 @@ for (const { a, e, m } of due) {
     await crm('POST', '/api/intake', {
       source: RISK_SOURCE,
       source_ref: `risk:${id}:${today}`,
-      account: { name },
+      ...accountRef(a),
       activity: { kind: 'note', subject: `Churn risk pushed: ${e.reason === 'quiet' ? 'quiet' : 'one person'}`, occurred_at: new Date(nowMs).toISOString(), summary: `${m.a14} key actions by ${m.p14} people in 14 days.` },
     });
     perOwner.set(key, (perOwner.get(key) ?? 0) + 1);

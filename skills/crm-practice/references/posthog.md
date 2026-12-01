@@ -63,6 +63,9 @@ Skip account usage. Use PostHog for lead source on new people and for a weekly c
 
 ## Pitfalls we hit
 
+- PostHog returns at most 100 rows unless the HogQL query sets a LIMIT. A batch of 500 emails without one dropped everyone past the 100th, so active people read as idle. Every query that groups per person sets a LIMIT above its batch size.
+- The intake matches an account by name within its company. Writing `account: { name }` without the company opened a second account for every account that has one; send the company's domain (or name) with it.
+
 - Payment and subscription events in analytics are incomplete for older customers. Paid status always comes from billing.
 - Connection or integration events may only start recently and may not record removals; do not call a connection live from analytics alone.
 - A privacy fix or tracking change can stop an event or property overnight. Check for a tracking change before reporting a drop.
