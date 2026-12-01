@@ -76,7 +76,7 @@ For an agency, that means you spend your time on the client's process, not on pl
 
 ## Set it up for a client
 
-1. [Create a Kylon workspace](https://kylon.io/?utm_source=github&utm_medium=referral&utm_campaign=self-driving-crm) for the client, or use theirs.
+1. [Create a Kylon workspace](https://kylon.io/use-cases/self-driving-crm?utm_source=github&utm_medium=referral&utm_campaign=self-driving-crm) for the client, or use theirs.
 2. Download this repo and add the folders under `skills/` as workspace skills. Start with `install-crm` and `crm-template-source`; add `install-email` and `crm-practice` when you get to email and data sources.
 3. In the Room where the CRM should live, ask the agent: "Set up a CRM for us with the install-crm skill."
 4. The agent interviews the team on cards, looks at which tools they actually use (only with the owner's OK, mail headers only), and writes a design. Nothing is built, connected or imported until the team approves it.
