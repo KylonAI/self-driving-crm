@@ -13,8 +13,7 @@
     "prebuild": "node --import tsx scripts/generate-contracts.ts && node scripts/upload-contract-snapshot.mjs",
     "build": "next build",
     "start": "next start",
-    "test": "tsx --test lib/*.test.ts lib/**/*.test.ts components/ui/data-table/*.test.ts",
-    "test:time": "tsx --test lib/time/*.test.ts lib/time/**/*.test.ts",
+    "test": "tsx --test \"lib/**/*.test.ts\"",
     "validate": "pnpm validate:push",
     "validate:push": "node scripts/validate-push.mjs",
     "typecheck": "pnpm validate:push"

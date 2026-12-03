@@ -43,6 +43,7 @@ export interface ListResult {
 }
 
 const SYSTEM_FIELDS = new Set(["id", "created_at", "updated_at"]);
+const NUMERIC_TYPES = new Set(["number", "currency", "percent"]);
 const OPERATORS = new Set(["eq", "neq", "in", "contains", "is_empty", "is_not_empty", "lt", "lte", "gt", "gte"]);
 
 export function newId(prefix: string) {
@@ -88,6 +89,8 @@ function filterSql(spec: CrmEntitySpec, filter: ListFilter, params: DbParam[]): 
     throw new CrmError(`${field.label} can only be filtered by is_empty or is_not_empty`, 400);
   const col = column("t", filter.field_id);
   const isArray = field?.type === "multi_select" || field?.type === "multi_user";
+  const numeric = Boolean(field && NUMERIC_TYPES.has(field.type));
+  const temporal = field ? field.type === "date" : filter.field_id === "created_at" || filter.field_id === "updated_at";
   const value = filter.value;
   switch (filter.operator) {
     case "is_empty":
@@ -97,6 +100,10 @@ function filterSql(spec: CrmEntitySpec, filter: ListFilter, params: DbParam[]): 
     case "in": {
       const values = (Array.isArray(value) ? value : [value]).filter((item) => item !== null && item !== undefined).map(String);
       if (values.length === 0) throw new CrmError("in needs a non-empty array", 400);
+      if (numeric) {
+        params.push(values.map((item) => numberParam(item, field)) as unknown as DbParam);
+        return `${col} = ANY(?::numeric[])`;
+      }
       params.push(values as unknown as DbParam);
       return isArray ? `${col} && ?::text[]` : `${col}::text = ANY(?::text[])`;
     }
@@ -104,18 +111,40 @@ function filterSql(spec: CrmEntitySpec, filter: ListFilter, params: DbParam[]): 
       params.push(`%${String(value ?? "")}%`);
       return isArray ? `array_to_string(${col}, ' ') ILIKE ?` : `${col}::text ILIKE ?`;
     case "eq":
+    case "neq": {
+      const negate = filter.operator === "neq";
+      if (numeric && value !== null && value !== undefined) {
+        // NUMERIC(14,2) prints as "5000.00", so a text comparison with 5000 would never match.
+        params.push(numberParam(value, field));
+        return negate ? `${col} IS DISTINCT FROM ?::numeric` : `${col} = ?::numeric`;
+      }
       params.push(value === null || value === undefined ? null : String(value));
+      if (negate) return isArray ? `NOT (? = ANY(coalesce(${col}, '{}')))` : `${col}::text IS DISTINCT FROM ?`;
       return isArray ? `? = ANY(${col})` : `${col}::text = ?`;
-    case "neq":
-      params.push(value === null || value === undefined ? null : String(value));
-      return isArray ? `NOT (? = ANY(coalesce(${col}, '{}')))` : `${col}::text IS DISTINCT FROM ?`;
+    }
     default: {
       const op = { lt: "<", lte: "<=", gt: ">", gte: ">=" }[filter.operator];
-      const numeric = field && ["number", "currency", "percent"].includes(field.type);
-      params.push(numeric ? Number(value) : String(value ?? ""));
-      return numeric ? `${col} ${op} ?` : `${col}::text ${op} ?`;
+      if (numeric) {
+        params.push(numberParam(value, field));
+        return `${col} ${op} ?::numeric`;
+      }
+      if (temporal) {
+        // Compare as dates/instants, not as text: "2026-11-30 05:00:00+00" sorts before "2026-11-30T00:00:00Z".
+        const text = String(value ?? "");
+        if (!text || !Number.isFinite(Date.parse(text))) throw new CrmError(`${field?.label ?? filter.field_id} needs a date to compare with`, 400);
+        params.push(text);
+        return `${col} ${op} ${field?.type === "date" && !field.includeTime ? "?::date" : "?::timestamptz"}`;
+      }
+      params.push(String(value ?? ""));
+      return `${col}::text ${op} ?`;
     }
   }
+}
+
+function numberParam(value: unknown, field: CrmFieldSpec | undefined): string {
+  const number = Number(value);
+  if (value === "" || typeof value === "boolean" || !Number.isFinite(number)) throw new CrmError(`${field?.label ?? "This field"} needs a number`, 400);
+  return String(number);
 }
 
 function whereSql(spec: CrmEntitySpec, controls: ListControls, params: DbParam[]) {

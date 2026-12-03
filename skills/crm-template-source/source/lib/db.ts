@@ -18,11 +18,26 @@ function getPool() {
   if (!databaseUrl) {
     throw new Error("Database connection string is not configured.");
   }
-  pool ??= new Pool({
-    connectionString: databaseUrl,
-    max: 5,
-  });
+  if (!pool) {
+    pool = new Pool({
+      connectionString: databaseUrl,
+      max: positiveInt(process.env.DATABASE_POOL_MAX, 5),
+      // Fail fast instead of hanging a request when the pool is exhausted or the database is gone.
+      connectionTimeoutMillis: positiveInt(process.env.DATABASE_CONNECT_TIMEOUT_MS, 10_000),
+      idleTimeoutMillis: 30_000,
+      statement_timeout: positiveInt(process.env.DATABASE_STATEMENT_TIMEOUT_MS, 30_000),
+    });
+    // pg emits "error" on idle clients (database restart, failover). Without a listener Node exits.
+    pool.on("error", (error) => {
+      console.error("Idle database client error", error);
+    });
+  }
   return pool;
+}
+
+function positiveInt(value: string | undefined, fallback: number) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function postgresSql(sql: string) {
