@@ -222,6 +222,7 @@ let newest = updatedSince;
 let written = 0;
 let missed = 0;
 let oldestMissed = ''; // the `updated` time of the earliest event that failed
+const missedAt: string[] = []; // every item that failed this run
 // An event that could not be written holds the cursor at itself, so the next run reads it again (the intake
 // ignores what already landed). One that still fails after MAX_HOLDS runs in a row is let go and reported.
 const MAX_HOLDS = 12;
@@ -268,7 +269,10 @@ try {
         } catch (e) {
           missed += 1;
           const updated = String(ev.updated ?? '');
-          if (updated && (!oldestMissed || updated < oldestMissed)) oldestMissed = updated;
+          if (updated) {
+            if (!oldestMissed || updated < oldestMissed) oldestMissed = updated;
+            missedAt.push(updated);
+          }
           console.error('event', ev.id, String(e).slice(0, 200));
         }
       }
@@ -284,7 +288,12 @@ const prior = Number(saved?.state?.total ?? 0);
 const held = oldestMissed && oldestMissed < newest ? oldestMissed : newest; // updatedMin includes it, so it is read again
 const holds = held < newest ? (held === updatedSince ? Number(saved?.state?.holds ?? 0) + 1 : 1) : 0;
 const letGo = holds > MAX_HOLDS;
-if (!fatal) await saveState({ updated_since: letGo ? newest : held, holds: letGo ? 0 : holds, total: prior + written });
-await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${missed} meetings kept failing after ${MAX_HOLDS} runs and were skipped` : `${missed} meetings could not be written; they are retried next run`) : null));
+// Letting go skips only what is stuck at the cursor; an item that failed for the first time this run still holds it.
+const nextMissed = letGo ? missedAt.filter((t) => t > oldestMissed).sort()[0] ?? '' : '';
+const nextSince = !letGo ? held : nextMissed && nextMissed < newest ? nextMissed : newest;
+const nextHolds = !letGo ? holds : nextSince < newest ? 1 : 0;
+const skipped = letGo ? missedAt.filter((t) => t <= oldestMissed).length : 0;
+if (!fatal) await saveState({ updated_since: nextSince, holds: nextHolds, total: prior + written });
+await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${skipped} meetings kept failing after ${MAX_HOLDS} runs and were skipped` + (missed > skipped ? `; ${missed - skipped} more could not be written and are retried next run` : '') : `${missed} meetings could not be written; they are retried next run`) : null));
 if (fatal) process.exit(1);
 console.log(JSON.stringify({ written, missed }));

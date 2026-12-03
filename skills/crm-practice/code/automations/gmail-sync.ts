@@ -293,6 +293,7 @@ let read = 0;
 let proposed = 0;
 let missed = 0;
 let oldestMissed = Infinity; // seconds
+const missedAt: number[] = []; // seconds, every message that failed this run
 let fatal: string | null = null;
 // A message that could not be written holds the cursor at itself, so the next run reads it again (the intake
 // ignores what already landed). One that still fails after MAX_HOLDS runs in a row is let go and reported.
@@ -355,7 +356,10 @@ try {
         written += 1;
       } catch (e) {
         missed += 1;
-        if (Number.isFinite(at)) oldestMissed = Math.min(oldestMissed, at);
+        if (Number.isFinite(at)) {
+          oldestMissed = Math.min(oldestMissed, at);
+          missedAt.push(at);
+        }
         console.error('item', id, String(e).slice(0, 200));
       }
     }
@@ -370,8 +374,13 @@ const prior = Number(saved?.state?.total ?? 0);
 const held = Number.isFinite(oldestMissed) ? Math.min(newest, oldestMissed - 1) : newest; // `after:` is exclusive
 const holds = held < newest ? (held === since ? Number(saved?.state?.holds ?? 0) + 1 : 1) : 0;
 const letGo = holds > MAX_HOLDS;
-if (!fatal) await saveState({ since: letGo ? newest : held, holds: letGo ? 0 : holds, total: prior + written });
-await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${missed} emails kept failing after ${MAX_HOLDS} runs and were skipped` : `${missed} emails could not be written; they are retried next run`) : null));
+// Letting go skips only what is stuck at the cursor; a message that failed for the first time this run still holds it.
+const nextMissed = letGo ? Math.min(...missedAt.filter((t) => t > oldestMissed)) : Infinity;
+const nextSince = !letGo ? held : Number.isFinite(nextMissed) ? Math.min(newest, nextMissed - 1) : newest;
+const nextHolds = !letGo ? holds : nextSince < newest ? 1 : 0;
+const skipped = letGo ? missedAt.filter((t) => t <= oldestMissed).length : 0;
+if (!fatal) await saveState({ since: nextSince, holds: nextHolds, total: prior + written });
+await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${skipped} emails kept failing after ${MAX_HOLDS} runs and were skipped` + (missed > skipped ? `; ${missed - skipped} more could not be written and are retried next run` : '') : `${missed} emails could not be written; they are retried next run`) : null));
 if (fatal) {
   console.error('gmail sync failed', fatal);
   process.exit(1);

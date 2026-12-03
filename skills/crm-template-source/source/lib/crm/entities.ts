@@ -51,6 +51,8 @@ export interface CrmEntitySpec {
   defaultSort: { field: string; direction: "asc" | "desc" };
   fields: CrmFieldSpec[];
   relationships: RelationshipManifest[];
+  /** The record API has no delete (review items: a removed decision would drop out of a learned rule's streak). */
+  noDelete?: boolean;
 }
 
 const opt = (...pairs: Array<[string, string, string?]>): SelectOption[] =>
@@ -441,6 +443,7 @@ export const reviewItems: CrmEntitySpec = {
   apiPath: "/api/review-items",
   recordIdParam: "review_id",
   idPrefix: "rv",
+  noDelete: true,
   searchFields: ["title", "reason"],
   defaultSort: { field: "created_at", direction: "desc" },
   fields: [

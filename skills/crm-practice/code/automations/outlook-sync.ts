@@ -291,6 +291,7 @@ let newest = since;
 let written = 0;
 let missed = 0;
 let oldestMissed = ''; // ISO, empty when nothing failed
+const missedAt: string[] = []; // every item that failed this run
 let fatal: string | null = null;
 // A message that could not be written holds the cursor at itself, so the next run reads it again (the intake
 // ignores what already landed). One that still fails after MAX_HOLDS runs in a row is let go and reported.
@@ -351,7 +352,10 @@ try {
             written += 1;
           } catch (e) {
             missed += 1;
-            if (at && (!oldestMissed || at < oldestMissed)) oldestMissed = at;
+            if (at) {
+              if (!oldestMissed || at < oldestMissed) oldestMissed = at;
+              missedAt.push(at);
+            }
             console.error('item', m.id, String(e).slice(0, 200));
           }
         }
@@ -369,8 +373,13 @@ const prior = Number(saved?.state?.total ?? 0);
 const held = oldestMissed && oldestMissed < newest ? oldestMissed : newest; // the filter is `ge`, so it is read again
 const holds = held < newest ? (held === since ? Number(saved?.state?.holds ?? 0) + 1 : 1) : 0;
 const letGo = holds > MAX_HOLDS;
-if (!fatal) await saveState({ since: letGo ? newest : held, holds: letGo ? 0 : holds, total: prior + written });
-await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${missed} emails kept failing after ${MAX_HOLDS} runs and were skipped` : `${missed} emails could not be written; they are retried next run`) : null));
+// Letting go skips only what is stuck at the cursor; an item that failed for the first time this run still holds it.
+const nextMissed = letGo ? missedAt.filter((t) => t > oldestMissed).sort()[0] ?? '' : '';
+const nextSince = !letGo ? held : nextMissed && nextMissed < newest ? nextMissed : newest;
+const nextHolds = !letGo ? holds : nextSince < newest ? 1 : 0;
+const skipped = letGo ? missedAt.filter((t) => t <= oldestMissed).length : 0;
+if (!fatal) await saveState({ since: nextSince, holds: nextHolds, total: prior + written });
+await reportSource(SOURCE_ID, written, prior + written, fatal ?? (missed ? (letGo ? `${skipped} emails kept failing after ${MAX_HOLDS} runs and were skipped` + (missed > skipped ? `; ${missed - skipped} more could not be written and are retried next run` : '') : `${missed} emails could not be written; they are retried next run`) : null));
 if (fatal) {
   console.error('outlook sync failed', fatal);
   process.exit(1);

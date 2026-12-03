@@ -54,7 +54,7 @@ function entityDefinition(spec: CrmEntitySpec): EntityDefinition {
       get: recordPath,
       create: spec.apiPath,
       update: recordPath,
-      delete: recordPath,
+      ...(spec.noDelete ? {} : { delete: recordPath }),
     },
     listQueryParameters: [
       {

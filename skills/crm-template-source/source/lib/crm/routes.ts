@@ -106,12 +106,28 @@ export function recordRoutes(spec: CrmEntitySpec, guard?: WriteGuard) {
 
 /**
  * Review decisions teach learned rules, so they are made only through the resolve endpoints, which apply
- * the change and record who decided. The generic API may open items and edit their wording, nothing more.
+ * the change and record who decided. The generic API may open items and edit their wording, nothing more:
+ * an update that pointed an item at another record, field or value would have a person approve one change
+ * and apply another.
  */
+const REVIEW_EDITABLE = new Set(["title", "reason"]);
+
 export const reviewItemGuard: WriteGuard = (data, mode) => {
   for (const key of ["resolved_by", "resolved_at", "rule", "change_group"]) {
     if (key in data) throw new CrmError(`${key} is set by Review, not through this endpoint`, 400);
   }
   if ("status" in data && (mode === "update" || data.status !== "open"))
     throw new CrmError("Resolve review items with POST /api/review-items/{review_id}/resolve", 400);
+  if (mode === "update") {
+    const locked = Object.keys(data).filter((key) => !REVIEW_EDITABLE.has(key));
+    if (locked.length) throw new CrmError(`Only title and reason can be edited on a review item, not ${locked.join(", ")}`, 400);
+  }
 };
+
+/** Review items are never deleted: a removed decision would drop out of the streak a learned rule counts. */
+export function reviewItemDelete() {
+  return Response.json(
+    { error: "Review items are not deleted. Dismiss an open one in Review (Keep as is) instead." },
+    { status: 405, headers: { Allow: "GET, PATCH" } },
+  );
+}
