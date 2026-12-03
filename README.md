@@ -2,6 +2,10 @@
 
 A CRM that learns how you work. Then runs itself.
 
+[![Watch the 65-second intro to Self-driving CRM on YouTube](docs/intro.gif)](https://www.youtube.com/watch?v=owq8KIwwL8Q)
+
+Watch the [65-second intro on YouTube](https://www.youtube.com/watch?v=owq8KIwwL8Q).
+
 Two things it does that a normal CRM leaves to you:
 
 - **Deals move from what customers say.** When a customer writes "Can you send the proposal over? Our CFO Sam will want to see it, and realistically we're looking at the 10th", the deal gets three proposed changes (stage to Proposal, close date the 10th, Sam added as a contact), each with that sentence attached. A kind of change the team has approved three times in a row is applied by itself, with Undo; anything else waits as one item in Review with **Apply all 3**. Money, ownership and Lost always ask. [How it works](skills/crm-practice/references/deal-updates.md).
