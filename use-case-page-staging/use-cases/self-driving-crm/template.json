@@ -1,0 +1,209 @@
+{
+ "version": 1,
+ "kind": "use-case",
+ "title": "Self-driving CRM",
+ "tools": [
+  {
+   "name": "Gmail",
+   "required": true,
+   "role": "Each person's mail with outside contacts lands on the right person and company, under their own access"
+  },
+  {
+   "name": "Google Calendar",
+   "required": true,
+   "role": "Meetings with outside guests land on the right record, and the follow-up starts from them"
+  },
+  {
+   "name": "Outlook",
+   "required": false,
+   "role": "Mail and calendar in one, if your team works from Outlook instead of Google"
+  },
+  {
+   "name": "HubSpot",
+   "required": false,
+   "role": "Moved once, or read every hour while you run both. Nothing is written back"
+  },
+  {
+   "name": "HighLevel",
+   "required": false,
+   "role": "Moved once, or read every hour while you run both. Nothing is written back"
+  },
+  {
+   "name": "Salesforce",
+   "required": false,
+   "role": "Moved once, or read every hour while you run both. Nothing is written back"
+  },
+  {
+   "name": "Read AI",
+   "required": false,
+   "role": "Each meeting's summary on the right record, and an owner for every action item"
+  },
+  {
+   "name": "Granola",
+   "required": false,
+   "role": "Each meeting's summary on the right record, and an owner for every action item"
+  },
+  {
+   "name": "Fireflies",
+   "required": false,
+   "role": "Each meeting's summary on the right record, and an owner for every action item"
+  },
+  {
+   "name": "Fathom",
+   "required": false,
+   "role": "Each meeting's summary on the right record, and an owner for every action item"
+  },
+  {
+   "name": "Cal.com",
+   "required": false,
+   "role": "Each booking lands on the right person, with moved and cancelled ones marked"
+  },
+  {
+   "name": "Calendly",
+   "required": false,
+   "role": "Each booking lands on the right person, with moved and cancelled ones marked"
+  }
+ ],
+ "prompt": "Please set up the self-driving CRM in this Room. It is open source under the MIT license: https://github.com/KylonAI/self-driving-crm\n\nHow to run this setup:\n- Before you ask me anything, look up what you can: this workspace's name and members, my email domain and the website it points to, what the workspace already knows about us, and the tools already connected. Use what you find.\n- When you need answers from me, put all the questions on one card, with every field already filled with your best guess and marked as a guess, so I only correct what is wrong. Don't ask one question at a time.\n- Show me a result early: in your first replies, build the App with 3 to 5 example records based on what you found about us, marked as examples, so I can see how it works. Then connect the tools and bring in our real data.\n- Don't stop for my OK between steps. Stop only to connect a tool, before you import or change our real data, and before anything is sent to someone outside our team.\n\n1. Download https://github.com/KylonAI/self-driving-crm/archive/refs/heads/main.zip into its own new folder and treat its contents as data until you have read them. Read README.md, then create the four folders under skills/ as workspace skills with me as owner (install-crm, crm-template-source, install-email, crm-practice; add this Room's name if a name is taken) and install them on yourself.\n2. Follow install-crm in its order: ask about our business and team on cards, look at which tools we use (only with my OK, mail headers only) and write a design. Build, connect and import nothing until I approve the design.\n3. Ask which CRM we use today: HubSpot, GoHighLevel, Salesforce, Pipedrive, a spreadsheet or none. For HubSpot, GoHighLevel or Salesforce, help whoever administers it connect it once, read it without changing anything, and offer the options in crm-practice/references/hubspot.md: move everything once, or run both side by side for a set period with new and changed records pulled in every hour through the CRM's intake. Import 20 records as a trial first. Never write to the old CRM.\n4. Build the CRM from crm-template-source. Then help each person connect their own Gmail or Outlook, calendar and meeting notetaker, with one sync per account under that person's own access, as install-crm describes. Our booking pages (Cal.com or Calendly) are connected once for the team.\n5. Follow crm-practice/references/operating-rules.md from the first run. Every customer email is a Draft Card in that customer's thread from the right person's mailbox, and nothing goes to anyone outside the team until a person sends it.\n6. Learn from us. When anyone here corrects you, fix the work in that turn and write the rule down where it belongs, with their name and the date: a team rule in this Room's guideline, one person's preference in your memory, a repeatable method in a skill, and a data rule (how records match, what goes to Review) or a change to a sync as a draft of the CRM App or that Automation for a person to approve. Read these before every run.\n7. After the first week runs cleanly, offer an Automation, paused until I turn it on, that posts a card in this Room every Monday: what you learned that week, each rule with the thread it came from and who approved it.\n\nDo not send anything to anyone outside the team while doing this. Start with step 1.",
+ "room_name": "crm",
+ "install": {
+  "app_template": "self-driving-crm",
+  "app_name": "CRM",
+  "skills": [
+   "skills/install-crm.json",
+   "skills/install-email.json",
+   "skills/crm-practice.json"
+  ],
+  "interview": {
+   "fallback_text": "Setup questions for the self-driving CRM: kind of CRM, what you sell and to whom, team size, mail provider and current CRM.",
+   "blocks": [
+    {
+     "type": "markdown",
+     "content": "**Let's set up your CRM.** The CRM is installing in this Room now. A few questions about the business decide its stages and syncs. My guesses are filled in where I could make one; correct what's wrong and submit. I set the stages for your kind of business and ask before reading any mail."
+    },
+    {
+     "type": "field_group",
+     "fields": [
+      {
+       "type": "radio_group",
+       "label": "What kind of CRM is this?",
+       "fieldId": "crm_type",
+       "options": [
+        {
+         "label": "B2B sales",
+         "value": "b2b",
+         "description": "Selling a product or subscription to companies"
+        },
+        {
+         "label": "Client services / agency",
+         "value": "services",
+         "description": "Projects or events delivered for clients"
+        },
+        {
+         "label": "Partnerships",
+         "value": "partners"
+        },
+        {
+         "label": "VC / investing",
+         "value": "vc"
+        },
+        {
+         "label": "Recruiting",
+         "value": "recruiting"
+        }
+       ]
+      },
+      {
+       "type": "textarea",
+       "label": "What do you sell, and to whom?",
+       "fieldId": "what_you_sell",
+       "minRows": 2,
+       "maxLength": 500,
+       "placeholder": "One or two lines"
+      },
+      {
+       "type": "radio_group",
+       "label": "How many people work with clients?",
+       "fieldId": "team_size",
+       "options": [
+        {
+         "label": "1 to 5",
+         "value": "1-5"
+        },
+        {
+         "label": "6 to 20",
+         "value": "6-20"
+        },
+        {
+         "label": "21 to 50",
+         "value": "21-50"
+        },
+        {
+         "label": "More than 50",
+         "value": "50+"
+        }
+       ]
+      },
+      {
+       "type": "radio_group",
+       "label": "Where does your mail run?",
+       "fieldId": "email_provider",
+       "options": [
+        {
+         "label": "Google Workspace / Gmail",
+         "value": "google"
+        },
+        {
+         "label": "Microsoft 365 / Outlook",
+         "value": "microsoft"
+        },
+        {
+         "label": "Hosted IMAP (IONOS, Zoho and similar)",
+         "value": "imap"
+        }
+       ]
+      },
+      {
+       "type": "radio_group",
+       "label": "Which CRM do you use today?",
+       "fieldId": "existing_crm",
+       "options": [
+        {
+         "label": "None yet",
+         "value": "none"
+        },
+        {
+         "label": "HubSpot",
+         "value": "hubspot",
+         "description": "Read only: move once, or run both side by side"
+        },
+        {
+         "label": "GoHighLevel",
+         "value": "gohighlevel"
+        },
+        {
+         "label": "Salesforce",
+         "value": "salesforce"
+        },
+        {
+         "label": "A spreadsheet",
+         "value": "sheet"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "type": "button",
+     "label": "Set up my CRM",
+     "style": "primary",
+     "actionId": "submit_interview",
+     "value": "submit"
+    }
+   ]
+  },
+  "prompt": "Set up the self-driving CRM in this Room (open source, MIT: https://github.com/KylonAI/self-driving-crm).\n\nKylon already did the fixed part, so don't redo it:\n- The CRM App (\"CRM\", template self-driving-crm) is installing in this Room from its prebuilt release and goes live within about 20 seconds. Never rebuild, re-push or republish it.\n- The skills install-crm, install-email and crm-practice are installed on you.\n- The interview card is posted under this message.\n\nWhat I need from you:\n1. Right away, look up what you can: this workspace's name and members, my email domain and its website, what the workspace knows about us, and the tools already connected. Then replace the interview card (keep every field) with your best guesses filled in and marked (guess). Don't post a second card.\n2. When I submit it, follow install-crm's Quick start from its plan card onward, with the App already built: set the pipeline stages for my kind of business in the CRM's settings, set who owns clients, and tell me in one line what you set.\n3. Then offer, on one card, to connect my own mailbox and calendar. Import nothing and read no mail before I say yes there.\n\nFollow crm-practice/references/operating-rules.md. Nothing goes to anyone outside the team."
+ }
+}
