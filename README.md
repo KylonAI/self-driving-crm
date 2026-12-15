@@ -100,6 +100,10 @@ We would rather tell you now than have you find out on a client call.
 | Self-driving page and takeover number | Same fresh test App. The takeover number needs a full week of data before it shows. |
 | Learning (`how-it-learns.md`) | How we run our own CRM. The rule from repeated Review decisions and the Monday card are documented here; we are running them on a fresh install next and will update this row. |
 
+## Bring Antigravity CLI (`agy`) or your own coding agent
+
+Every workflow in this repository works with hosted Kylon agents and with local CLI agents you already run, including [Google Antigravity CLI (`agy`)](https://kylon.io/bring-your-own-agent/antigravity-cli), Claude Code, and Codex. Connect your local agent through `Invite your agent` to keep your local files and provider subscription on your machine while teammates `@mention` and approve its work in shared Kylon rooms. See the [Antigravity CLI setup docs](https://docs.kylon.io/agents/antigravity-cli).
+
 ## Contributing
 
 Issues and pull requests are welcome, especially from people running this at a client. Keep demo data made up (`example.com` style addresses, invented companies) and never commit customer data, keys or workspace IDs.
