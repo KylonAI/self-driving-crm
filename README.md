@@ -102,7 +102,7 @@ We would rather tell you now than have you find out on a client call.
 
 ## Bring Antigravity CLI (`agy`) or your own coding agent
 
-Every workflow in this repository works with hosted Kylon agents and with local CLI agents you already run, including [Google Antigravity CLI (`agy`)](https://kylon.io/bring-your-own-agent/antigravity-cli), Claude Code, and Codex. Connect your local agent through `Invite your agent` to keep your local files and provider subscription on your machine while teammates `@mention` and approve its work in shared Kylon rooms. See the [Antigravity CLI setup docs](https://docs.kylon.io/agents/antigravity-cli).
+Every workflow in this repository works with hosted Kylon agents and with local CLI agents you already run, including [Google Antigravity CLI (`agy`)](https://kylon.io/bring-your-own-agent/antigravity-cli), Claude Code, and Codex. Connect your local agent through `Invite your agent` to keep your local files and provider subscription on your machine while teammates `@mention` and approve its work in shared Kylon rooms. See the [Antigravity CLI setup docs](https://docs.kylon.io/agents/antigravity-cli), [Bring Your Own Agent](https://kylon.io/bring-your-own-agent), the [Self-Driving CRM overview](https://kylon.io/use-cases/self-driving-crm), and Kylon integrations for [Gmail](https://kylon.io/integrations/gmail), [HubSpot](https://kylon.io/integrations/hubspot), [Slack](https://kylon.io/integrations/slack), and [Google Drive](https://kylon.io/integrations/google-drive).
 
 ## Contributing
 
