@@ -85,6 +85,14 @@ For an agency, that means you spend your time on the client's process, not on pl
 3. In the Room where the CRM should live, ask the agent: "Set up a CRM for us with the install-crm skill."
 4. The agent interviews the team on cards, looks at which tools they actually use (only with the owner's OK, mail headers only), and writes a design. Nothing is built, connected or imported until the team approves it.
 
+**Using Claude Code or Codex?** Install the Skills with one command:
+
+```bash
+npx skills add KylonAI/self-driving-crm
+```
+
+Your agent also needs a Kylon workspace to build in. If it isn't connected to one yet, tell it: "Read https://kylon.io/SKILL.md and connect me to Kylon."
+
 Open `docs/crm-visual-guide.html` in a browser first if you want to see where you end up.
 
 ## What has been tested

@@ -1,6 +1,6 @@
 ---
 name: crm-template-source
-description: Source code of the blank CRM template (a Kylon custom App on the data-app template) and the steps to build it into a new App in the current Room with an empty database. People, companies, accounts, deals, meetings, follow-ups, lists, insights, review and a read-only data sources page, with one intake API every sync writes through. Use together with the install-crm skill: run it only after install-crm has interviewed the person, scanned their mailbox for integrations and had the architecture design approved; install-crm then finishes the setup. Use when someone asks to install, rebuild or fork the CRM template from this source.
+description: "Source code of the blank CRM template (a Kylon custom App on the data-app template) and the steps to build it into a new App in the current Room with an empty database. People, companies, accounts, deals, meetings, follow-ups, lists, insights, review and a read-only data sources page, with one intake API every sync writes through. Use together with the install-crm skill: run it only after install-crm has interviewed the person, scanned their mailbox for integrations and had the architecture design approved; install-crm then finishes the setup. Use when someone asks to install, rebuild or fork the CRM template from this source."
 ---
 
 # CRM template source
