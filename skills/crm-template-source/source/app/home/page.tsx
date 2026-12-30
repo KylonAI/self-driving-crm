@@ -77,9 +77,18 @@ function HomePage() {
               <Section
                 title="In your CRM so far"
                 aside={
-                  <Link href={(home.data.counts.people ? "/people" : "/companies") as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
-                    All {formatNumber(home.data.counts.people || home.data.counts.companies)}
-                  </Link>
+                  <span className="flex gap-3 text-[12px]">
+                    {home.data.counts.people ? (
+                      <Link href={"/people" as Route} className="text-ky-ink-2 hover:text-ky-ink">
+                        {labels.people} {formatNumber(home.data.counts.people)}
+                      </Link>
+                    ) : null}
+                    {home.data.counts.companies ? (
+                      <Link href={"/companies" as Route} className="text-ky-ink-2 hover:text-ky-ink">
+                        {labels.companies} {formatNumber(home.data.counts.companies)}
+                      </Link>
+                    ) : null}
+                  </span>
                 }
               >
                 <ul className="flex flex-col border-t border-ky-hairline">

@@ -4,6 +4,7 @@ import { queryRows, type DbRow } from "@/lib/db";
 import { type CrmEntitySpec, type CrmFieldSpec, accounts, activities, companies, deals, people, reviewItems, tasks } from "@/lib/crm/entities";
 import { type DealChangeOutcome, findOpenDeal, legacyChangeSet, parseDealChanges, proposeDealChanges } from "@/lib/crm/deal-changes";
 import { onCustomerActivity } from "@/lib/crm/followups";
+import { pickCompany, pickPerson } from "@/lib/crm/match";
 import { CrmError, createRecord, normalizeDomain, updateRecord, writeValues } from "@/lib/crm/server";
 
 /**
@@ -46,7 +47,7 @@ const FREE_MAIL = new Set([
   "126.com",
 ]);
 
-/** Legal forms and spacing people write or leave out: "サンプル商事株式会社", "(株)サンプル商事" and "サンプル商事" are one company. */
+/** Legal forms and spacing people write or leave out: "サンプル商事株式会社" and "サンプル商事" can be one company; lib/crm/match.ts decides. */
 const NAME_NOISE = "(株式会社|有限会社|合同会社|[(（][株有同][)）]|㈱|㈲|[[:space:]　])";
 const sameName = (column: string) => `lower(regexp_replace(${column}, '${NAME_NOISE}', '', 'g')) = lower(regexp_replace(?, '${NAME_NOISE}', '', 'g'))`;
 
@@ -197,7 +198,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     }
   }
 
-  // Company: by domain (given, from its website, or from a work email), else by exact name.
+  // Company: by domain (given, from its website, or from a work email), else by name. The same name without its legal form counts when nothing contradicts it.
   let companyId: string | null = null;
   const companyDomain =
     normalizeDomain(String(companyIn?.domain ?? "")) ??
@@ -207,7 +208,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     let existing = companyDomain ? await findOne("SELECT * FROM crm_companies WHERE lower(domain) = ?", [companyDomain]) : null;
     const name = typeof companyIn?.name === "string" ? companyIn.name.trim() : "";
     if (!existing && name) existing = await findOne("SELECT * FROM crm_companies WHERE lower(name) = lower(?) LIMIT 1", [name]);
-    const variant = !existing && name ? await findOne(`SELECT * FROM crm_companies WHERE ${sameName("name")} LIMIT 1`, [name]) : null;
+    const variant = !existing && name ? pickCompany(await queryRows<DbRow>(`SELECT * FROM crm_companies WHERE ${sameName("name")}`, [name]), { name, domain: companyDomain }) : null;
     existing ??= variant;
     // The same name written another way keeps the CRM's spelling instead of asking in Review.
     const data: Input = { ...(companyIn ?? {}), ...(variant ? { name: variant.name } : {}), ...(companyDomain ? { domain: companyDomain } : {}), source };
@@ -229,7 +230,7 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     const existing = email
       ? await findOne("SELECT * FROM crm_people WHERE lower(email) = ?", [email])
       : personName && companyId
-        ? await findOne(`SELECT * FROM crm_people WHERE company_id = ? AND ${sameName("name")} LIMIT 1`, [companyId, personName])
+        ? pickPerson(await queryRows<DbRow>(`SELECT * FROM crm_people WHERE company_id = ? AND ${sameName("name")}`, [companyId, personName]), personIn)
         : null;
     const data: Input = { ...personIn, ...(companyId && !personIn.company_id ? { company_id: companyId } : {}), source };
     if (existing) {

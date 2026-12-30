@@ -4,8 +4,8 @@
 
 What it does with each call:
 
-- **Company** matched by domain (given, from `website`, or from the person's work email), else by exact name. Created only when it has a name.
-- **Person** matched by email. A person without email is always new, so send email whenever there is one.
+- **Company** matched by domain (given, from `website`, or from the person's work email), else by name. A Japanese name matches with or without its legal form (株式会社, 有限会社, 合同会社), unless the domain or the legal form differs or several companies fit. Created only when it has a name.
+- **Person** matched by email. Without an email, by the same name in the same company: by phone when several share the name, never when the phone differs. If that does not single one out, a new person is created, so send email and phone whenever there are any.
 - Existing records only get their **empty** fields filled. A different non-empty value becomes an open Review item instead of overwriting.
 - **Activity** recorded once per `source` + `source_ref`: a repeat returns `duplicate: true` and changes nothing. This is what makes re-runs and backfills safe.
 - **Deal** matched by name within its company. A new deal is created with what you send; on an existing deal, stage, amount, close date, next step and owner never change directly: they become `deal_changes` (below).
