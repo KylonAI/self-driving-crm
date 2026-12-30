@@ -6,6 +6,7 @@ import {
   CRM_ENTITIES,
   accounts,
   activities,
+  companies,
   deals,
   entitySpec,
   listMembers,
@@ -108,7 +109,7 @@ export async function home(me: string | null) {
       { field_id: "status", operator: "eq", value: "open" },
       ...(me ? [{ field_id: "owner", operator: "eq" as const, value: me }] : []),
     ],
-    sorts: [{ field_id: "due_date", direction: "asc" }],
+    sorts: [{ field_id: "due_date", direction: "asc" }, { field_id: "created_at", direction: "asc" }],
     limit: 12,
   });
   const recent = await listRecords(activities, { sorts: [{ field_id: "occurred_at", direction: "desc" }], limit: 10 });
@@ -122,12 +123,32 @@ export async function home(me: string | null) {
     sorts: [{ field_id: "close_date", direction: "asc" }],
     limit: 8,
   });
+  // Customers rarely name a close date early on, so without one Home still shows the open deals.
+  const open = closing.rows.length
+    ? closing
+    : await listRecords(deals, {
+        filters: [{ field_id: "stage", operator: "in", value: openIds.length ? openIds : ["__none__"] }],
+        sorts: [{ field_id: "updated_at", direction: "desc" }],
+        limit: 8,
+      });
+  const totals = await counts();
+  // A CRM filled from a list or business cards has nobody waiting, no deal and no message yet: show who is in it.
+  const onlyNames = totals.tasks_open + totals.deals + totals.activities === 0;
+  const oldest = { sorts: [{ field_id: "created_at", direction: "asc" as const }], limit: 20 };
+  const listed = onlyNames && totals.people ? (await listRecords(people, oldest)).rows : [];
+  const withPerson = new Set(listed.map((row) => row.company_id));
+  const alone = onlyNames && totals.companies ? (await listRecords(companies, oldest)).rows.filter((row) => !withPerson.has(row.id)) : [];
   return {
     tasks: myTasks.rows.map((row) => toResponse(tasks, row)),
     tasks_total: myTasks.total,
     recent_activities: recent.rows.map((row) => toResponse(activities, row)),
-    closing_deals: closing.rows.map((row) => toResponse(deals, row)),
-    counts: await counts(),
+    closing_deals: open.rows.map((row) => toResponse(deals, row)),
+    closing_soon: closing.rows.length > 0,
+    customers: [
+      ...listed.map((row) => ({ type: "person" as const, ...toResponse(people, row) })),
+      ...alone.map((row) => ({ type: "company" as const, ...toResponse(companies, row) })),
+    ].slice(0, 20),
+    counts: totals,
   };
 }
 

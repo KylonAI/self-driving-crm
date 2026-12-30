@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import type { Route } from "next";
+import Link from "next/link";
 import { ArrowRight, Mail, Sparkles, Undo2 } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { toast } from "sonner";
@@ -19,7 +21,7 @@ export interface DriveData {
   time_zone: string;
   takeover: { weeks: Array<{ week: string; agent: number; person: number }>; last_week: { week: string; agent: number; person: number } | null; current_week: string };
   rules: { covered: Array<{ kind: string; learned_from: Array<{ by: string | null; at: string }> }>; learning: Array<{ kind: string; approved: number }> };
-  stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number };
+  stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number; todos: number };
   deals: Array<{
     id: string;
     name: string;
@@ -165,7 +167,7 @@ function Hero({ data, currency }: { data: DriveData; currency: string }) {
   const { stats } = data;
   const tiles = [
     { label: "Pipeline", value: formatMoney(stats.pipeline, currency, true), hint: "open deals" },
-    { label: "Deals moved", value: String(stats.deals_moved), hint: `this week · ${stats.emails_read} customer emails read` },
+    { label: "Deals moved", value: String(stats.deals_moved), hint: `this week · ${stats.emails_read} customer ${stats.emails_read === 1 ? "email" : "emails"} read` },
     { label: "Nudges drafted", value: String(stats.nudges_drafted), hint: `this week · ${stats.replies} replied` },
     { label: "Left waiting", value: String(stats.left_waiting), hint: "quiet 5+ business days" },
   ];
@@ -295,10 +297,14 @@ function NextDay({ data }: { data: DriveData }) {
           <ClockButtons id={item.id} status="scheduled" compact />
         </div>
       ))}
-      <div className="flex items-center gap-3 py-2 text-[12.5px]">
-        <span className="w-[86px] shrink-0 text-ky-ink-3">Every 15 min</span>
-        <span className="min-w-0 flex-1 truncate text-ky-ink-2">Read new email and call recaps, propose deal moves</span>
-      </div>
+      {data.sources.some((source) => source.lit) ? (
+        <div className="flex items-center gap-3 py-2 text-[12.5px]">
+          <span className="w-[86px] shrink-0 text-ky-ink-3">Every 15 min</span>
+          <span className="min-w-0 flex-1 truncate text-ky-ink-2">Read new email and call recaps, propose deal moves</span>
+        </div>
+      ) : (
+        <p className="py-6 text-center text-[13px] text-ky-ink-3">Nothing is planned: no mailbox is syncing yet. Ask the Agent in the Room to keep this CRM up to date from your mail.</p>
+      )}
     </section>
   );
 }
@@ -308,10 +314,15 @@ function YourTurn({ data }: { data: DriveData }) {
   return (
     <section aria-label="Your turn" className="flex min-w-0 flex-col">
       <header className="flex items-baseline justify-between border-b border-ky-divider pb-1.5">
-        <h2 className="text-[13px] font-semibold text-ky-ink">Your turn · {data.queue.length}</h2>
-        <span className="text-[12px] text-ky-ink-3">{data.queue.length ? "oldest last" : "all clear"}</span>
+        <h2 className="text-[13px] font-semibold text-ky-ink">Your turn · {data.queue.length + data.stats.todos}</h2>
+        <span className="text-[12px] text-ky-ink-3">{data.queue.length ? "oldest last" : data.stats.todos ? "" : "all clear"}</span>
       </header>
-      {data.queue.length === 0 ? <p className="py-6 text-center text-[13px] text-ky-ink-3">Nothing needs you.</p> : null}
+      {data.stats.todos ? (
+        <Link href={"/follow-ups?page=todos" as Route} className="border-b border-ky-divider py-3 text-[13px] font-semibold text-ky-ink underline underline-offset-2">
+          {data.stats.todos === 1 ? "1 follow-up is due" : `${data.stats.todos} follow-ups are due`}
+        </Link>
+      ) : null}
+      {data.queue.length + data.stats.todos === 0 ? <p className="py-6 text-center text-[13px] text-ky-ink-3">Nothing needs you.</p> : null}
       {data.queue.map((item) => (
         <article key={item.id} className="flex flex-col gap-1.5 border-b border-ky-divider py-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -420,7 +431,8 @@ export function DriveBoard() {
   if (!data) {
     return <div className="p-8 text-[13px] text-ky-ink-3">{drive.isError ? drive.error.message : "Loading…"}</div>;
   }
-  const driving = data.rules.covered.length > 0;
+  const syncing = data.sources.some((source) => source.lit);
+  const driving = syncing && data.rules.covered.length > 0;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-ky-card">
       <header className="flex items-center justify-between gap-3 border-b border-ky-hairline px-6 py-3">
@@ -430,10 +442,10 @@ export function DriveBoard() {
         </div>
         <span
           className={cn("inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 text-[12.5px] font-semibold", driving ? "bg-olive-tint text-olive-ink" : "bg-sun-tint text-sun-ink")}
-          title={driving ? `${data.rules.covered.length} learned rules` : "Learning: no rule yet"}
+          title={driving ? `${data.rules.covered.length} learned rules` : syncing ? "Learning: no rule yet" : "No mailbox is syncing yet"}
         >
           <span className={cn("size-2 rounded-full", driving ? "drive-pulse bg-[var(--ky-color-accent-default)]" : "bg-sun-ink/60")} />
-          {driving ? "Self-driving · on" : "Self-driving · learning"}
+          {driving ? "Self-driving · on" : syncing ? "Self-driving · learning" : "Self-driving · not started"}
         </span>
       </header>
       <Hero data={data} currency={currency} />
