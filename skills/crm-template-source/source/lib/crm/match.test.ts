@@ -36,3 +36,38 @@ test("two people of one name are told apart by phone, or not matched", () => {
   assert.equal(pickPerson([first, second], {}), null);
   assert.equal(pickPerson([first, { id: "3", phone: null }], { phone: "090-5555-6666" }), null);
 });
+
+test("one phone number is recognised however it is written, and only as a whole", () => {
+  const same = (a: string, b: string) => {
+    const row = { id: "1", phone: a };
+    const other = { id: "2", phone: b };
+    const one = pickPerson([row], { phone: b }) === row;
+    assert.equal(pickPerson([other], { phone: a }) === other, one, `${a} and ${b} compare the same both ways`);
+    return one;
+  };
+  for (const [a, b] of [
+    ["090-1111-2222", "+81 90 1111 2222"],
+    ["０９０－１１１１－２２２２", "+81 (0)90-1111-2222"],
+    ["09011112222", "0081 90 1111 2222"],
+    ["(415) 555-0202", "+1 415-555-0202"],
+    ["1-415-555-0202", "415.555.0202"],
+    ["1-415-555-0202", "+1 415 555 0202"],
+    ["9123 4567", "+65 9123 4567"],
+  ]) assert.ok(same(a, b), `${a} is ${b}`);
+  for (const [a, b] of [
+    ["090-1111-2222", "080-1111-2222"],
+    ["+81 90 1111 2222", "080-1111-2222"],
+    ["+81 90 1111 2222", "+81 80 1111 2222"],
+    ["212-555-0202", "415-555-0202"],
+    ["+1 901 111 2222", "090-1111-2222"],
+    ["+65 9123 4567", "+852 9123 4567"],
+    ["+81 3 1111 2222", "1111-2222"],
+  ]) assert.ok(!same(a, b), `${a} is not ${b}`);
+});
+
+test("a task goes to the person with that number, never to a namesake with the same last eight digits", () => {
+  const first = { id: "1", phone: "090-1111-2222" };
+  const second = { id: "2", phone: "080-1111-2222" };
+  assert.equal(pickPerson([first], { phone: "080-1111-2222" }), null);
+  assert.equal(pickPerson([first, second], { phone: "+81 80-1111-2222" }), second);
+});
