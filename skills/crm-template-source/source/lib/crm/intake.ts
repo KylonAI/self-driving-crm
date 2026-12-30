@@ -24,6 +24,18 @@ const FREE_MAIL = new Set([
   "hotmail.com",
   "live.com",
   "yahoo.com",
+  "yahoo.co.jp",
+  "ymail.ne.jp",
+  "docomo.ne.jp",
+  "ezweb.ne.jp",
+  "au.com",
+  "softbank.ne.jp",
+  "i.softbank.jp",
+  "ymobile.ne.jp",
+  "rakuten.jp",
+  "outlook.jp",
+  "hotmail.co.jp",
+  "live.jp",
   "icloud.com",
   "me.com",
   "aol.com",
@@ -33,6 +45,10 @@ const FREE_MAIL = new Set([
   "163.com",
   "126.com",
 ]);
+
+/** Legal forms and spacing people write or leave out: "サンプル商事株式会社", "(株)サンプル商事" and "サンプル商事" are one company. */
+const NAME_NOISE = "(株式会社|有限会社|合同会社|[(（][株有同][)）]|㈱|㈲|[[:space:]　])";
+const sameName = (column: string) => `lower(regexp_replace(${column}, '${NAME_NOISE}', '', 'g')) = lower(regexp_replace(?, '${NAME_NOISE}', '', 'g'))`;
 
 type Input = Record<string, unknown>;
 
@@ -191,7 +207,10 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     let existing = companyDomain ? await findOne("SELECT * FROM crm_companies WHERE lower(domain) = ?", [companyDomain]) : null;
     const name = typeof companyIn?.name === "string" ? companyIn.name.trim() : "";
     if (!existing && name) existing = await findOne("SELECT * FROM crm_companies WHERE lower(name) = lower(?) LIMIT 1", [name]);
-    const data: Input = { ...(companyIn ?? {}), ...(companyDomain ? { domain: companyDomain } : {}), source };
+    const variant = !existing && name ? await findOne(`SELECT * FROM crm_companies WHERE ${sameName("name")} LIMIT 1`, [name]) : null;
+    existing ??= variant;
+    // The same name written another way keeps the CRM's spelling instead of asking in Review.
+    const data: Input = { ...(companyIn ?? {}), ...(variant ? { name: variant.name } : {}), ...(companyDomain ? { domain: companyDomain } : {}), source };
     if (existing) {
       companyId = String(existing.id);
       result.company = { id: companyId, created: false, filled: await mergeInto(companies, existing, data, source, actor, reviews) };
@@ -202,13 +221,19 @@ export async function runIntake(body: Input, actor: string | null): Promise<Inta
     }
   }
 
-  // Person: by email, else a new record (a person without email cannot be matched later, so name is required).
+  // Person: by email, else by the same name in the same company (a business card or list line often has no email).
   let personId: string | null = null;
   if (personIn) {
     const email = typeof personIn.email === "string" ? personIn.email.trim().toLowerCase() : "";
-    const existing = email ? await findOne("SELECT * FROM crm_people WHERE lower(email) = ?", [email]) : null;
+    const personName = typeof personIn.name === "string" ? personIn.name.trim() : "";
+    const existing = email
+      ? await findOne("SELECT * FROM crm_people WHERE lower(email) = ?", [email])
+      : personName && companyId
+        ? await findOne(`SELECT * FROM crm_people WHERE company_id = ? AND ${sameName("name")} LIMIT 1`, [companyId, personName])
+        : null;
     const data: Input = { ...personIn, ...(companyId && !personIn.company_id ? { company_id: companyId } : {}), source };
     if (existing) {
+      if (!email) data.name = existing.name;
       personId = String(existing.id);
       result.person = { id: personId, created: false, filled: await mergeInto(people, existing, data, source, actor, reviews) };
     } else {

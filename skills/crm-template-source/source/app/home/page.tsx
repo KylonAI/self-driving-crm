@@ -22,6 +22,8 @@ interface Home {
   closing_deals: CrmRecord[];
   /** False when no open deal has a close date and closing_deals holds the latest open deals instead. */
   closing_soon: boolean;
+  /** Who is in the CRM while it holds names only: no follow-up, deal or message yet. Empty otherwise. */
+  customers: Array<CrmRecord & { type: "person" | "company" }>;
   counts: Record<string, number>;
 }
 
@@ -71,78 +73,106 @@ function HomePage() {
                 title="No customers here yet. In the Room, connect your mail and press “Find customers in my mail”, or paste a few customers. They show up here within minutes."
               />
             ) : null}
-            <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2">
+            {home.data.customers.length ? (
               <Section
-                title="Follow-ups"
+                title="In your CRM so far"
                 aside={
-                  <Link href={"/follow-ups?page=todos" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
-                    All {formatNumber(home.data.tasks_total)}
+                  <Link href={(home.data.counts.people ? "/people" : "/companies") as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
+                    All {formatNumber(home.data.counts.people || home.data.counts.companies)}
                   </Link>
                 }
               >
-                {home.data.tasks.length === 0 ? <p className="text-[13px] text-ky-ink-3">Nothing waiting.</p> : null}
                 <ul className="flex flex-col border-t border-ky-hairline">
-                  {home.data.tasks.map((task) => {
-                    const due = text(task, "due_date");
-                    const person = relationOf(task.data.person_id);
-                    const company = relationOf(task.data.company_id);
+                  {home.data.customers.map((customer) => {
+                    const company = relationOf(customer.data.company_id);
                     return (
-                      <li key={task.record_id} className="flex flex-col gap-1 border-b border-ky-divider py-2.5">
-                        <span className="text-[13px] font-semibold text-ky-ink">{String(task.data.title ?? "")}</span>
-                        {text(task, "notes") ? <span className="line-clamp-2 text-[12.5px] text-ky-ink-2">{text(task, "notes")}</span> : null}
-                        <span className="flex flex-wrap items-center gap-2 text-[12px] text-ky-ink-3">
-                          {due ? due < today ? <Tag tone="clay">Due {formatDate(due)}</Tag> : <span>Due {formatDate(due)}</span> : <span>No due date</span>}
-                          {person ? <RecordChip type="person" id={person.id} name={person.label} /> : company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
-                        </span>
+                      <li key={customer.record_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ky-divider py-2.5">
+                        <button type="button" onClick={() => open(customer.type, customer.record_id)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold text-ky-ink hover:underline">
+                          {String(customer.data.name ?? "")}
+                        </button>
+                        {text(customer, "email") ? <span className="hidden truncate text-[12px] text-ky-ink-2 min-[640px]:inline">{text(customer, "email")}</span> : null}
+                        {company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
                       </li>
                     );
                   })}
                 </ul>
               </Section>
-              <Section title={home.data.closing_soon ? `${labels.deals} closing soon` : `Open ${labels.deals.toLowerCase()}`}>
-                {home.data.closing_deals.length === 0 ? <p className="text-[13px] text-ky-ink-3">No open {labels.deals.toLowerCase()} yet.</p> : null}
-                <ul className="flex flex-col border-t border-ky-hairline">
-                  {home.data.closing_deals.map((deal) => (
-                    <li key={deal.record_id}>
-                      <button type="button" onClick={() => open("deal", deal.record_id)} className="flex w-full items-center gap-3 border-b border-ky-divider py-2.5 text-left hover:bg-ky-hover">
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-semibold">{String(deal.data.name ?? "")}</span>
-                          <span className="block truncate text-[12px] text-ky-ink-2">{[relationOf(deal.data.company_id)?.label ?? relationOf(deal.data.person_id)?.label, text(deal, "next_step")].filter(Boolean).join(" · ")}</span>
-                        </span>
-                        <StageTag id={deal.data.stage} />
-                        {deal.data.amount != null ? <span className="w-20 text-right text-[13px] tabular-nums">{formatMoney(deal.data.amount, settings?.currency)}</span> : null}
-                        {deal.data.close_date ? <span className="w-16 text-right text-[12px] text-ky-ink-2 tabular-nums">{formatDate(deal.data.close_date)}</span> : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-            </div>
-            <Section
-              title="Latest activity"
-              aside={
-                <Link href={"/meetings?view=all" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
-                  All activity
-                </Link>
-              }
-            >
-              {home.data.recent_activities.length === 0 ? <p className="text-[13px] text-ky-ink-3">Nothing logged yet.</p> : null}
-              <ul className="flex flex-col border-t border-ky-hairline">
-                {home.data.recent_activities.map((activity) => {
-                  const person = relationOf(activity.data.person_id);
-                  const company = relationOf(activity.data.company_id);
-                  return (
-                    <li key={activity.record_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ky-divider py-2.5">
-                      <span className="w-20 shrink-0 text-[12px] text-ky-ink-3">{relativeTime(activity.data.occurred_at)}</span>
-                      <StateLabel state={labeled(ACTIVITY_KIND_OPTIONS, activity.data.kind)} plainClassName="text-[12px] text-ky-ink-2 w-16" />
-                      <span className="min-w-0 flex-1 truncate text-[13px]">{String(activity.data.subject ?? "")}</span>
-                      {person ? <RecordChip type="person" id={person.id} name={person.label} /> : null}
-                      {company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </Section>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2">
+                  <Section
+                    title="Follow-ups"
+                    aside={
+                      <Link href={"/follow-ups?page=todos" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
+                        All {formatNumber(home.data.tasks_total)}
+                      </Link>
+                    }
+                  >
+                    {home.data.tasks.length === 0 ? <p className="text-[13px] text-ky-ink-3">Nothing waiting.</p> : null}
+                    <ul className="flex flex-col border-t border-ky-hairline">
+                      {home.data.tasks.map((task) => {
+                        const due = text(task, "due_date");
+                        const person = relationOf(task.data.person_id);
+                        const company = relationOf(task.data.company_id);
+                        return (
+                          <li key={task.record_id} className="flex flex-col gap-1 border-b border-ky-divider py-2.5">
+                            <span className="text-[13px] font-semibold text-ky-ink">{String(task.data.title ?? "")}</span>
+                            {text(task, "notes") ? <span className="line-clamp-2 text-[12.5px] text-ky-ink-2">{text(task, "notes")}</span> : null}
+                            <span className="flex flex-wrap items-center gap-2 text-[12px] text-ky-ink-3">
+                              {due ? due < today ? <Tag tone="clay">Due {formatDate(due)}</Tag> : <span>Due {formatDate(due)}</span> : <span>No due date</span>}
+                              {person ? <RecordChip type="person" id={person.id} name={person.label} /> : company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </Section>
+                  <Section title={home.data.closing_soon ? `${labels.deals} closing soon` : `Open ${labels.deals.toLowerCase()}`}>
+                    {home.data.closing_deals.length === 0 ? <p className="text-[13px] text-ky-ink-3">No open {labels.deals.toLowerCase()} yet.</p> : null}
+                    <ul className="flex flex-col border-t border-ky-hairline">
+                      {home.data.closing_deals.map((deal) => (
+                        <li key={deal.record_id}>
+                          <button type="button" onClick={() => open("deal", deal.record_id)} className="flex w-full items-center gap-3 border-b border-ky-divider py-2.5 text-left hover:bg-ky-hover">
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-semibold">{String(deal.data.name ?? "")}</span>
+                              <span className="block truncate text-[12px] text-ky-ink-2">{[relationOf(deal.data.company_id)?.label ?? relationOf(deal.data.person_id)?.label, text(deal, "next_step")].filter(Boolean).join(" · ")}</span>
+                            </span>
+                            <StageTag id={deal.data.stage} />
+                            {deal.data.amount != null ? <span className="w-20 text-right text-[13px] tabular-nums">{formatMoney(deal.data.amount, settings?.currency)}</span> : null}
+                            {deal.data.close_date ? <span className="w-16 text-right text-[12px] text-ky-ink-2 tabular-nums">{formatDate(deal.data.close_date)}</span> : null}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                </div>
+                <Section
+                  title="Latest activity"
+                  aside={
+                    <Link href={"/meetings?view=all" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
+                      All activity
+                    </Link>
+                  }
+                >
+                  {home.data.recent_activities.length === 0 ? <p className="text-[13px] text-ky-ink-3">Nothing logged yet.</p> : null}
+                  <ul className="flex flex-col border-t border-ky-hairline">
+                    {home.data.recent_activities.map((activity) => {
+                      const person = relationOf(activity.data.person_id);
+                      const company = relationOf(activity.data.company_id);
+                      return (
+                        <li key={activity.record_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ky-divider py-2.5">
+                          <span className="w-20 shrink-0 text-[12px] text-ky-ink-3">{relativeTime(activity.data.occurred_at)}</span>
+                          <StateLabel state={labeled(ACTIVITY_KIND_OPTIONS, activity.data.kind)} plainClassName="text-[12px] text-ky-ink-2 w-16" />
+                          <span className="min-w-0 flex-1 truncate text-[13px]">{String(activity.data.subject ?? "")}</span>
+                          {person ? <RecordChip type="person" id={person.id} name={person.label} /> : null}
+                          {company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </Section>
+              </>
+            )}
           </>
         ) : null}
       </PageFrame>
