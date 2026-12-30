@@ -76,7 +76,7 @@ function Clocks() {
   if (live.isError) return <InlineError message={live.error.message} />;
   if (live.isPending) return <SkeletonRows columns={3} />;
   if (!live.rows.length && !ended.rows.length)
-    return <EmptyState title="No clocks yet. Once your email sync runs, every open deal gets one: a nudge is drafted when a customer goes quiet, a promise falls due or a deal sits idle." />;
+    return <EmptyState title="No reminders yet. Once the Agent keeps this CRM up to date from your mail, every open deal gets one: it drafts a nudge when a customer goes quiet, a promise falls due or a deal sits idle." />;
   return (
     <div className="flex flex-col gap-6">
       {sections.map(([title, rows]) =>
@@ -146,12 +146,16 @@ function TaskRow({ task, onOpen }: { task: CrmRecord; onOpen: () => void }) {
 
 function FollowUpsPage() {
   const { params, update } = useQueryState();
-  const page = readUrlState(params, "page", PAGES, "clocks");
+  // Without a clock running, the to-dos are what is waiting; a page picked by hand always wins.
+  const clocks = useRecords("followups", { filters: [{ field_id: "status", operator: "in", value: ["scheduled", "drafted", "asked"] }] });
+  const picked = params.get("page");
+  const page = readUrlState(params, "page", PAGES, clocks.rows.length ? "clocks" : "todos");
   const record = parseRecordParam(params.get("record"));
+  if (!picked && clocks.isPending) return <PageLoading />;
   if (page === "clocks")
     return (
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <PageFrame title="Follow-ups" subtitle="Drafts wait in each customer's thread. Send is always yours." actions={<PageSwitch value={page} onChange={(next) => update({ page: next === "clocks" ? null : next })} />}>
+        <PageFrame title="Follow-ups" subtitle="Drafts wait in each customer's thread. Send is always yours." actions={<PageSwitch value={page} onChange={(next) => update({ page: next })} />}>
           <Clocks />
         </PageFrame>
         {record ? <RecordPanel type={record.type} id={record.id} onClose={() => update({ record: null })} /> : null}
@@ -180,7 +184,7 @@ function TodoList() {
       emptyText={view === "open" ? "Nothing is waiting. Follow-ups you or your Automations add show up here." : "Nothing has been closed yet."}
       toolbarExtra={
         <>
-        <PageSwitch value="todos" onChange={(next) => update({ page: next === "clocks" ? null : next })} />
+        <PageSwitch value="todos" onChange={(next) => update({ page: next })} />
         <Segmented
           label="Follow-up view"
           value={view}

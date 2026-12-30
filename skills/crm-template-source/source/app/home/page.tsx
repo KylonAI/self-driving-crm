@@ -20,6 +20,8 @@ interface Home {
   tasks_total: number;
   recent_activities: CrmRecord[];
   closing_deals: CrmRecord[];
+  /** False when no open deal has a close date and closing_deals holds the latest open deals instead. */
+  closing_soon: boolean;
   counts: Record<string, number>;
 }
 
@@ -66,19 +68,14 @@ function HomePage() {
             />
             {home.data.counts.people + home.data.counts.companies + home.data.counts.deals === 0 ? (
               <EmptyState
-                title="This CRM is empty. Ask the Room's Agent to install it: it asks what kind of CRM this is, brings in what your Automations already collected, and helps each person connect their own email, calendar and meeting notes."
-                action={
-                  <Link href={"/settings/sources" as Route} className="text-[13px] font-semibold text-ky-ink underline underline-offset-2">
-                    See data sources
-                  </Link>
-                }
+                title="No customers here yet. In the Room, connect your mail and press “Find customers in my mail”, or paste a few customers. They show up here within minutes."
               />
             ) : null}
-            <div className="grid gap-8 min-[960px]:grid-cols-2">
+            <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2">
               <Section
                 title="Follow-ups"
                 aside={
-                  <Link href={"/follow-ups" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
+                  <Link href={"/follow-ups?page=todos" as Route} className="text-[12px] text-ky-ink-2 hover:text-ky-ink">
                     All {formatNumber(home.data.tasks_total)}
                   </Link>
                 }
@@ -91,7 +88,8 @@ function HomePage() {
                     const company = relationOf(task.data.company_id);
                     return (
                       <li key={task.record_id} className="flex flex-col gap-1 border-b border-ky-divider py-2.5">
-                        <span className="text-[13px] text-ky-ink">{String(task.data.title ?? "")}</span>
+                        <span className="text-[13px] font-semibold text-ky-ink">{String(task.data.title ?? "")}</span>
+                        {text(task, "notes") ? <span className="line-clamp-2 text-[12.5px] text-ky-ink-2">{text(task, "notes")}</span> : null}
                         <span className="flex flex-wrap items-center gap-2 text-[12px] text-ky-ink-3">
                           {due ? due < today ? <Tag tone="clay">Due {formatDate(due)}</Tag> : <span>Due {formatDate(due)}</span> : <span>No due date</span>}
                           {person ? <RecordChip type="person" id={person.id} name={person.label} /> : company ? <RecordChip type="company" id={company.id} name={company.label} /> : null}
@@ -101,19 +99,19 @@ function HomePage() {
                   })}
                 </ul>
               </Section>
-              <Section title={`${labels.deals} closing soon`}>
-                {home.data.closing_deals.length === 0 ? <p className="text-[13px] text-ky-ink-3">No open {labels.deals.toLowerCase()} with a close date.</p> : null}
+              <Section title={home.data.closing_soon ? `${labels.deals} closing soon` : `Open ${labels.deals.toLowerCase()}`}>
+                {home.data.closing_deals.length === 0 ? <p className="text-[13px] text-ky-ink-3">No open {labels.deals.toLowerCase()} yet.</p> : null}
                 <ul className="flex flex-col border-t border-ky-hairline">
                   {home.data.closing_deals.map((deal) => (
                     <li key={deal.record_id}>
                       <button type="button" onClick={() => open("deal", deal.record_id)} className="flex w-full items-center gap-3 border-b border-ky-divider py-2.5 text-left hover:bg-ky-hover">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-semibold">{String(deal.data.name ?? "")}</span>
-                          <span className="block truncate text-[12px] text-ky-ink-2">{relationOf(deal.data.company_id)?.label ?? ""}</span>
+                          <span className="block truncate text-[12px] text-ky-ink-2">{[relationOf(deal.data.company_id)?.label ?? relationOf(deal.data.person_id)?.label, text(deal, "next_step")].filter(Boolean).join(" · ")}</span>
                         </span>
                         <StageTag id={deal.data.stage} />
-                        <span className="w-20 text-right text-[13px] tabular-nums">{formatMoney(deal.data.amount, settings?.currency, true)}</span>
-                        <span className="w-16 text-right text-[12px] text-ky-ink-2 tabular-nums">{formatDate(deal.data.close_date)}</span>
+                        {deal.data.amount != null ? <span className="w-20 text-right text-[13px] tabular-nums">{formatMoney(deal.data.amount, settings?.currency)}</span> : null}
+                        {deal.data.close_date ? <span className="w-16 text-right text-[12px] text-ky-ink-2 tabular-nums">{formatDate(deal.data.close_date)}</span> : null}
                       </button>
                     </li>
                   ))}

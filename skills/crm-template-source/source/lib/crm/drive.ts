@@ -52,7 +52,7 @@ export interface DriveSummary {
     current_week: string;
   };
   rules: { covered: Array<{ kind: string; learned_from: Array<{ by: string | null; at: string }> }>; learning: Array<{ kind: string; approved: number }> };
-  stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number };
+  stats: { pipeline: number; deals_moved: number; emails_read: number; nudges_drafted: number; replies: number; left_waiting: number; todos: number };
   deals: Array<{
     id: string;
     name: string;
@@ -141,8 +141,9 @@ export async function driveSummary(): Promise<DriveSummary> {
              AND at >= date_trunc('week', now() AT TIME ZONE ?) AT TIME ZONE ?) AS nudges_drafted,
          (SELECT count(*) FROM crm_followups WHERE stop_reason LIKE 'replied%'
              AND updated_at >= date_trunc('week', now() AT TIME ZONE ?) AT TIME ZONE ?) AS replies,
-         (SELECT count(*) FROM crm_followups WHERE status IN ('scheduled', 'drafted', 'asked') AND reason = 'quiet' AND due_at <= now()) AS left_waiting`,
-      [openStages as unknown as string, zone, zone, zone, zone, zone, zone, zone, zone],
+         (SELECT count(*) FROM crm_followups WHERE status IN ('scheduled', 'drafted', 'asked') AND reason = 'quiet' AND due_at <= now()) AS left_waiting,
+         (SELECT count(*) FROM crm_tasks WHERE status = 'open' AND due_date <= (now() AT TIME ZONE ?)::date) AS todos`,
+      [openStages as unknown as string, zone, zone, zone, zone, zone, zone, zone, zone, zone],
     ),
     learnedRules(),
   ]);
@@ -234,6 +235,7 @@ export async function driveSummary(): Promise<DriveSummary> {
       nudges_drafted: Number(statRows[0]?.nudges_drafted ?? 0),
       replies: Number(statRows[0]?.replies ?? 0),
       left_waiting: Number(statRows[0]?.left_waiting ?? 0),
+      todos: Number(statRows[0]?.todos ?? 0),
     },
     deals: dealRows.map((row) => {
       const move = row.last_move as { audit_id: string; changes: Record<string, { from?: unknown; to?: unknown }>; quote: string | null; at: string; actor_kind: string; rule: string | null } | null;
